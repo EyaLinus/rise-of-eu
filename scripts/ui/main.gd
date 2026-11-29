@@ -3113,6 +3113,7 @@ func _province_buildings(p) -> void:
 	side_box.add_child(hl)
 	var cards: Array = []
 	var reasons := {}
+	var locked: Array = []  # "Marktplatz 2: Kaufmannsgilden" for cards waiting on a technology
 	for bid in game.buildings_def:
 		var d: Dictionary = game.buildings_def[bid]
 		var lvl: int = Eco.level(p, bid)
@@ -3126,6 +3127,9 @@ func _province_buildings(p) -> void:
 			line2 = "max."
 		else:
 			line2 = "%d 💰" % int(Eco.building_cost(game, me, p.id, bid))
+			if reason.begins_with("Braucht Technologie"):
+				line2 = "🔒 " + line2
+				locked.append("%s %s %d: %s" % [d.emoji, d.name, lvl + 1, game.tree.by_id[Eco.level_tech(game, bid, lvl + 1)].name])
 			var gain: float = Eco.building_gain(game, p, bid)
 			if gain >= 0.05:
 				line2 += "  ≈ +%.1f" % gain
@@ -3134,7 +3138,7 @@ func _province_buildings(p) -> void:
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 15)
 		cards.append(b)
-		if reason != "" and lvl < maxl:
+		if reason != "" and lvl < maxl and not reason.begins_with("Braucht Technologie"):
 			reasons[reason] = reasons.get(reason, 0) + 1
 	if cards.size() % 2 == 1:
 		cards.append(Control.new())
@@ -3146,6 +3150,9 @@ func _province_buildings(p) -> void:
 			top = r
 	if top != "" and not top.begins_with("Hier wird") and not top.begins_with("Höchste"):
 		side_box.add_child(_lbl("❌ " + top, 14, Color(0.75, 0.6, 0.5)))
+	# which technology unlocks the 🔒 cards: readable on phones too, where there is no hover tooltip
+	if not locked.is_empty():
+		side_box.add_child(_lbl("🔒 Braucht Technologie:\n" + "\n".join(locked), 14, Color(0.65, 0.68, 0.75)))
 
 
 func _panel_economy() -> void:
