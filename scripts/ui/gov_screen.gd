@@ -27,6 +27,8 @@ func _init(main) -> void:
 func can_act(g, tag: String) -> bool:
 	var gv = g.govt
 	var n = g.nations[tag]
+	if gv.budget_free(n) > 0:
+		return true
 	if n.gov.advisors.size() < gv.advisor_slots(g, n):
 		for a in gv.advisor_pool(g, tag):
 			if gv.advisor_block(g, tag, a.id) == "":
@@ -114,6 +116,8 @@ func _select(t: String) -> void:
 func _tab_has_action(g, n, t: String) -> bool:
 	var gv = g.govt
 	match t:
+		"haushalt":
+			return gv.budget_free(n) > 0
 		"rat":
 			return CouncilScreen.can_act(g, n)
 		"hof":
@@ -144,13 +148,136 @@ func _section(text: String, tip: String = "") -> void:
 	m.side_box.add_child(l)
 
 
+## State budget: the pool of budget points (from taxes, rank and administration), the tax step, then one card
+## per post with its points (pips) and -/+ buttons. Every press rebuilds the tab, so pool and costs stay live.
 func _build_budget(g, gv, n) -> void:
-	m.side_box.add_child(m._lbl("Die Mitte ist neutral. Jede Stufe darüber oder darunter bringt Vor- und Nachteile, Hof und Forschung kosten oder sparen Gold. Änderungen wirken sofort.", 14, Color(0.65, 0.68, 0.75)))
-	for b in gv.budget:
-		m.side_box.add_child(_budget_card(b))
+	var pp: Array = gv.budget_points_parts(n)
+	var tot: int = int(pp[0])
+	var used: int = gv.budget_used(n)
+	var lines := []
+	for e in pp[1]:
+		if int(e[1]) != 0:
+			lines.append("%s\t%+d" % [e[0], int(e[1])])
+	var head: Label = m._lbl("🎯 Budgetpunkte: %d von %d verteilt%s" % [used, tot, (" · %d frei" % (tot - used)) if tot > used else ""], 18,
+			Color(0.6, 0.9, 0.6) if tot > used else Color(0.95, 0.85, 0.55))
+	head.tooltip_text = "🎯 Budgetpunkte %d\n%s\nHöhere Steuern, ein höherer Rang und Verwaltungs-Technologie bringen mehr Punkte." % [tot, "\n".join(lines)]
+	head.mouse_filter = Control.MOUSE_FILTER_STOP
+	m.side_box.add_child(head)
+	m.side_box.add_child(m._lbl("Steuern füllen den Topf, die Posten teilen ihn sich. Der erste Punkt eines Postens wirkt voll, jeder weitere weniger (100 / 80 / 60 / 40 %). Breit verteilen lohnt sich, Spezialisieren kostet.", 14, Color(0.65, 0.68, 0.75)))
+	m.side_box.add_child(_tax_card(gv.budget_by_id["steuern"]))
+	for b in gv.posts():
+		m.side_box.add_child(_post_card(b))
 	var c: float = gv.budget_cost(g, n)
-	m.side_box.add_child(m._lbl("Haushalt gesamt: %s %+.2f Gold pro Monat" % [Icons.emoji("gold"), -c], 15,
+	m.side_box.add_child(m._lbl("Haushalt gesamt (mit Rat): %s %+.2f Gold pro Monat" % [Icons.emoji("gold"), -c], 15,
 			Color(0.95, 0.6, 0.55) if c > 0.0 else Color(0.6, 0.9, 0.6)))
+
+
+func _set_budget(id: String, step: int) -> void:
+	var g = m.game
+	g.govt.set_budget(g, g.player, id, step)
+	m._refresh()
+
+
+## Taxes: five step buttons; the chosen one is highlighted, each shows the budget points it gives.
+func _tax_card(b: Dictionary) -> Control:
+	var g = m.game
+	var gv = g.govt
+	var n = g.nations[g.player]
+	var cur: int = gv.budget_step(n, b.id)
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", UiTheme.card("gold"))
+	pc.tooltip_text = b.get("text", "")
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 3)
+	pc.add_child(v)
+	var d: int = cur - gv.budget_default()
+	v.add_child(m._lbl("%s %s: %s%s" % [b.get("icon", "💰"), b.name, b.steps[cur], (" (%+d 🎯)" % d) if d != 0 else ""], 17))
+	var row := []
+	for i in b.steps.size():
+		var dd: int = i - gv.budget_default()
+		var cut: int = gv.budget_used(n) - (gv.budget_points(n) + i - cur)
+		var bt: Button = m._btn("%s\n%s" % [b.steps[i], ("%+d 🎯" % dd) if dd != 0 else "±0"], _set_budget.bind(b.id, i),
+				"%s: %s\n%s" % [b.name, b.steps[i], _eff_text(gv.budget_effects(b.id, i))] + (("\n⚠ Kürzt deine Posten um %d Punkt%s." % [cut, "e" if cut > 1 else ""]) if cut > 0 else ""))
+		bt.add_theme_font_size_override("font_size", 12)
+		bt.custom_minimum_size.x = 0
+		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if i == cur:
+			bt.add_theme_stylebox_override("normal", UiTheme.box("button_pressed", 6))
+			bt.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+		row.append(bt)
+	v.add_child(m._row(row))
+	var eff: Dictionary = gv.budget_effects(b.id, cur)
+	if not eff.is_empty():
+		v.add_child(TechScreen.effects_rich(eff, 15))
+	return pc
+
+
+## One post: icon, name, level, pips (filled = points), - and + buttons, live effects and gold per month.
+func _post_card(b: Dictionary) -> Control:
+	var g = m.game
+	var gv = g.govt
+	var n = g.nations[g.player]
+	var pts: int = gv.budget_step(n, b.id)
+	var mx: int = gv.budget_max(b.id)
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", UiTheme.card("good" if pts >= 3 else ""))
+	pc.tooltip_text = "%s\nVolle Förderung (%d Punkte): %s" % [b.get("text", ""), mx, _eff_text(gv.budget_effects(b.id, mx))]
+	pc.mouse_filter = Control.MOUSE_FILTER_PASS
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	pc.add_child(v)
+	# one row: name and level, then - pips +; effects and gold below
+	var title: Label = m._lbl("%s %s\n%s" % [b.get("icon", ""), b.name, b.steps[pts]], 16)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	title.clip_text = true
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var minus: Button = m._btn("−", _set_budget.bind(b.id, pts - 1), "Einen Punkt abziehen", pts <= 0)
+	var why: String = gv.budget_block(n, b.id, pts + 1) if pts < mx else "Höchststufe."
+	var nxt: Dictionary = gv.budget_effects(b.id, pts + 1) if pts < mx else {}
+	var plus: Button = m._btn("+", _set_budget.bind(b.id, pts + 1), ("Nächster Punkt: %s\n%s\n%+.2f Gold/Monat" % [b.steps[mini(pts + 1, mx)], _eff_text(nxt),
+			-gv.budget_slider_cost(n, b.id, pts + 1)] if pts < mx else "") + (("\n❌ " + why) if why != "" else ""), why != "")
+	for bt in [minus, plus]:
+		bt.custom_minimum_size = Vector2(60, 60) if m._big() else Vector2(46, 46)
+		bt.add_theme_font_size_override("font_size", 22)
+	# pips: one small square per point, gold when spent
+	var pl := HBoxContainer.new()
+	pl.add_theme_constant_override("separation", 4)
+	pl.alignment = BoxContainer.ALIGNMENT_CENTER
+	pl.custom_minimum_size.x = 84
+	for i in mx:
+		var pip := ColorRect.new()
+		pip.custom_minimum_size = Vector2(16, 16)
+		pip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pip.color = Color(0.95, 0.78, 0.3) if i < pts else Color(0.3, 0.27, 0.23)
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pl.add_child(pip)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	row.add_child(title)
+	row.add_child(minus)
+	row.add_child(pl)
+	row.add_child(plus)
+	v.add_child(row)
+	var cost: float = gv.budget_slider_cost(n, b.id, pts)
+	if absf(cost) >= 0.01:
+		v.add_child(m._lbl("%s %+.2f Gold pro Monat" % [Icons.emoji("gold"), -cost], 13, Color(0.95, 0.6, 0.55)))
+	var eff: Dictionary = gv.budget_effects(b.id, pts)
+	if not eff.is_empty():
+		v.add_child(TechScreen.effects_rich(eff, 15))
+	elif not nxt.is_empty():
+		v.add_child(m._lbl("Erster Punkt: " + _eff_text(nxt), 13, Color(0.65, 0.68, 0.75)))
+	return pc
+
+
+## Effects as one short line ("Technologiekosten −5 %, ...").
+func _eff_text(eff: Dictionary) -> String:
+	var parts := []
+	for k in eff:
+		var l: Array = Tech.LABELS.get(k, [k, false, true])
+		var val: float = float(eff[k])
+		parts.append("%s %s" % [l[0], ("%+.0f %%" % (val * 100.0)) if l[1] else ("%+.2f" % val).trim_suffix("0").trim_suffix(".0")])
+	return ", ".join(parts) if not parts.is_empty() else "keine Wirkung"
 
 
 func _build_court(g, gv, me: String, n) -> void:
@@ -668,64 +795,6 @@ func _invest_preview(preview: VBoxContainer, go: Button, id: String, cur: int, t
 	go.disabled = err != ""
 	if err != "":
 		preview.add_child(m._lbl(err, 15, Color(0.95, 0.6, 0.55)))
-
-
-## One budget slider: name, current step, live effects and monthly gold. Changes apply at once; the card
-## updates itself in place so the slider is not rebuilt while it is dragged.
-func _budget_card(b: Dictionary) -> Control:
-	var g = m.game
-	var gv = g.govt
-	var me: String = g.player
-	var pc := PanelContainer.new()
-	pc.add_theme_stylebox_override("panel", UiTheme.card(""))
-	pc.tooltip_text = b.get("text", "")
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 2)
-	pc.add_child(v)
-	var title: Label = m._lbl("", 17)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var gold: Label = m._lbl("", 15)
-	gold.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var top := HBoxContainer.new()
-	top.add_child(title)
-	top.add_child(gold)
-	v.add_child(top)
-	var slider := HSlider.new()
-	slider.min_value = 0
-	slider.max_value = gv.budget_max()
-	slider.step = 1
-	slider.tick_count = gv.budget_max() + 1
-	slider.ticks_on_borders = true
-	slider.value = gv.budget_step(g.nations[me], b.id)
-	slider.custom_minimum_size = Vector2(0, 44 if m._big() else 30)
-	slider.focus_mode = Control.FOCUS_NONE
-	slider.scrollable = false  # the mouse wheel scrolls the panel, it never moves a slider
-	v.add_child(slider)
-	var info := VBoxContainer.new()
-	v.add_child(info)
-	var upd := func(val: float) -> void:
-		var step := int(val)
-		var n = g.nations[me]
-		if step != gv.budget_step(n, b.id):
-			gv.set_budget(g, me, b.id, step)
-		var eff: Dictionary = gv.budget_effects(b.id, step)
-		var cost: float = gv.budget_slider_cost(n, b.id, step)
-		title.text = "%s: %s" % [b.name, b.steps[step]]
-		gold.text = "%s %+.2f/Monat" % [Icons.emoji("gold"), -cost] if absf(cost) >= 0.01 else ""
-		gold.add_theme_color_override("font_color", Color(0.95, 0.6, 0.55) if cost > 0.0 else Color(0.6, 0.9, 0.6))
-		m._clear(info)
-		info.visible = not eff.is_empty()
-		if not eff.is_empty():
-			info.add_child(TechScreen.effects_rich(eff, 15))
-			var hurt := []
-			for e in gv.estates:
-				if float(eff.get("estate_" + e.id, 0.0)) < 0.0:
-					hurt.append("%s %d" % [e.name, roundi(gv.estate_target(g, n, e.id))])
-			if not hurt.is_empty():
-				info.add_child(m._lbl("⚖️ Zielwert jetzt: " + " · ".join(hurt), 13, Color(0.95, 0.72, 0.5)))
-	slider.value_changed.connect(upd)
-	upd.call(slider.value)
-	return pc
 
 
 func _estate_card(e: Dictionary, tip: String) -> Control:

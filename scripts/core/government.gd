@@ -67,9 +67,9 @@ func init_nation(n) -> void:
 		es[e.id] = 50.0
 	var bu := {}
 	for b in budget:
-		bu[b.id] = budget_default()
+		bu[b.id] = 0 if str(b.get("kind", "post")) == "post" else budget_default()
 	form_override.erase(n.tag)
-	n.gov = {"advisors": [], "companies": [], "laws": lw, "law_month": {}, "invest": {}, "estates": es, "estate_month": {}, "budget": bu, "reforms": {}, "reform_month": {}, "ages": {}, "adv_skill": {}, "adv_since": {}, "council": {}, "cpool": {}}
+	n.gov = {"advisors": [], "companies": [], "laws": lw, "law_month": {}, "invest": {}, "estates": es, "estate_month": {}, "budget": bu, "reforms": {}, "reform_month": {}, "ages": {}, "adv_skill": {}, "adv_since": {}, "council": {}, "cpool": {}, "budget_v": 2}
 	refresh(n)
 	refresh_estates(n)
 
@@ -789,55 +789,148 @@ func open_reform_tiers(g, n) -> Array:
 	return r
 
 
-# ---------------------------------------------------------------- budget sliders (EU5-like)
-# Every slider has steps 0..4; the middle step is neutral (no effect, no cost). Each step away from it
-# adds `per_step` effects and costs (or saves) `cost` x monthly income in gold.
+# ---------------------------------------------------------------- state budget (budget points)
+# Taxes ("steuern", kind "taxes") are a 0..4 step with a neutral middle; every step above normal also gives one
+# budget point more, every step below one less. The posts (kind "post": court, research, army, fleet, building,
+# administration, church, envoys) hold 0..max_per_post points each from that shared pool, so nobody can max
+# everything. Point k of a post gives budget_curve[k-1] x its per_step effects (falling returns) and costs
+# `cost` x monthly income in gold. n.gov.budget holds the tax step and the points of every post.
 
 func budget_default() -> int:
 	return int(cfg.get("budget_default", 2))
 
 
-func budget_max() -> int:
-	return budget[0].steps.size() - 1 if not budget.is_empty() else 0
+## Highest step of `id` (taxes 4, posts max_per_post); without an id the tax maximum.
+func budget_max(id: String = "steuern") -> int:
+	if is_post(id):
+		return int(cfg.get("budget_points", {}).get("max_per_post", 4))
+	return budget_by_id[id].steps.size() - 1 if budget_by_id.has(id) else 4
+
+
+func is_post(id: String) -> bool:
+	return budget_by_id.has(id) and str(budget_by_id[id].get("kind", "post")) == "post"
+
+
+func posts() -> Array:
+	return budget.filter(func(b): return str(b.get("kind", "post")) == "post")
 
 
 func budget_step(n, id: String) -> int:
-	return int(n.gov.get("budget", {}).get(id, budget_default()))
+	return int(n.gov.get("budget", {}).get(id, 0 if is_post(id) else budget_default()))
+
+
+## Budget points of the realm: [total, [[label, value], ...]] (base, rank, administrative techs, taxes).
+func budget_points_parts(n) -> Array:
+	var bp: Dictionary = cfg.get("budget_points", {})
+	var parts := [["Grundstock", int(bp.get("base", 4))], ["Rang des Reiches", int(n.rank) * int(bp.get("per_rank", 1))],
+			["Verwaltungs-Technologie", int(n.tech.adm / maxi(1, int(bp.get("per_adm_tech", 9))))],
+			["Steuerdruck", budget_step(n, "steuern") - budget_default()]]
+	var extra: int = int(round(n.modv("budget_points")))
+	if extra != 0:
+		parts.append(["Boni", extra])
+	var tot := 0
+	for e in parts:
+		tot += int(e[1])
+	return [maxi(0, tot), parts]
+
+
+func budget_points(n) -> int:
+	return int(budget_points_parts(n)[0])
+
+
+func budget_used(n) -> int:
+	var u := 0
+	for b in posts():
+		u += budget_step(n, b.id)
+	return u
+
+
+func budget_free(n) -> int:
+	return budget_points(n) - budget_used(n)
+
+
+## Sum of the falling returns of the first `pts` points.
+func curve_sum(pts: int) -> float:
+	var c: Array = cfg.get("budget_curve", [1.0, 0.8, 0.6, 0.4])
+	var s := 0.0
+	for i in mini(pts, c.size()):
+		s += float(c[i])
+	return s
 
 
 func budget_effects(id: String, step: int) -> Dictionary:
 	var r := {}
-	var d: int = step - budget_default()
-	if d == 0 or not budget_by_id.has(id):
+	if not budget_by_id.has(id):
+		return r
+	var f: float = curve_sum(step) if is_post(id) else float(step - budget_default())
+	if f == 0.0:
 		return r
 	var ps: Dictionary = budget_by_id[id].per_step
 	for k in ps:
-		r[k] = float(ps[k]) * d
+		r[k] = float(ps[k]) * f
 	return r
 
 
-## Gold per month of one slider at `step` (negative = savings).
+## Gold per month of one post at `step` points (taxes cost nothing).
 func budget_slider_cost(n, id: String, step: int) -> float:
-	return float(budget_by_id[id].get("cost", 0.0)) * (step - budget_default()) * maxf(0.0, n.income)
+	if not is_post(id):
+		return 0.0
+	return float(budget_by_id[id].get("cost", 0.0)) * step * maxf(0.0, n.income)
 
 
-## Monthly gold of all sliders together; part of n.expenses (game._economy).
+## Monthly gold of the council and all posts together; part of n.expenses (game._economy).
 func budget_cost(g, n) -> float:
 	var c := 0.0
 	if g != null and not council_cfg.is_empty():
 		c += Council.salary(g, n)
-	for id in n.gov.get("budget", {}):
-		c += budget_slider_cost(n, id, int(n.gov.budget[id]))
+	for b in posts():
+		c += budget_slider_cost(n, b.id, budget_step(n, b.id))
 	return c
 
 
+## Why `id` cannot go to `step` ("" = it can).
+func budget_block(n, id: String, step: int) -> String:
+	if not budget_by_id.has(id):
+		return "Unbekannter Haushaltsposten."
+	if step < 0 or step > budget_max(id):
+		return "Höchstens %d." % budget_max(id)
+	if is_post(id):
+		if step - budget_step(n, id) > budget_free(n):
+			return "Keine Budgetpunkte frei: erst woanders kürzen oder die Steuern erhöhen."
+	return ""
+
+
+## Sets taxes or a post; a post is clamped to the free points, lower taxes trim the posts (from the last one).
 func set_budget(g, tag: String, id: String, step: int) -> String:
 	var n = g.nations[tag]
 	if not budget_by_id.has(id):
 		return "Unbekannter Haushaltsposten."
-	n.gov.budget[id] = clampi(step, 0, budget_max())
+	step = clampi(step, 0, budget_max(id))
+	if is_post(id):
+		step = mini(step, budget_step(n, id) + maxi(0, budget_free(n)))
+	n.gov.budget[id] = step
+	fit_budget(n)
 	_changed(g, n)
 	return ""
+
+
+## Takes points back (last post first) when the pool shrank (lower taxes, lost rank). True if it changed.
+func fit_budget(n) -> bool:
+	var over: int = budget_used(n) - budget_points(n)
+	if over <= 0:
+		return false
+	var ps := posts()
+	ps.reverse()
+	while over > 0:
+		var cut := false
+		for b in ps:
+			if over > 0 and budget_step(n, b.id) > 0:
+				n.gov.budget[b.id] = budget_step(n, b.id) - 1
+				over -= 1
+				cut = true
+		if not cut:
+			break
+	return true
 
 
 # ---------------------------------------------------------------- imperial reforms (Holy Roman Empire light)
@@ -964,6 +1057,10 @@ func empire_yearly(g) -> void:
 ## Yearly: prestige drift from all sources, national advisors leave court after their time.
 func yearly(g, n) -> void:
 	regency_tick(g, n)
+	if fit_budget(n):  # the pool shrank (lost rank): posts give points back
+		_changed(g, n)
+		if n.tag == g.player:
+			g.log_msg("💰 Weniger Budgetpunkte: einige Haushaltsposten wurden gekürzt.", [n.tag])
 	var p: float = g.mod(n, "prestige")
 	if p != 0.0:
 		n.prestige = maxf(-50.0, n.prestige + p)
@@ -1235,9 +1332,13 @@ func load_save(n, d) -> void:
 	for k in ag:
 		n.gov.ages[k] = int(ag[k])
 	var bu: Dictionary = d.get("budget", {})
+	var old_sliders: bool = int(d.get("budget_v", 1)) < 2  # saves before v1.1.3: every slider 0..4, neutral 2
 	for k in bu:
 		if budget_by_id.has(k):
-			n.gov.budget[k] = clampi(int(bu[k]), 0, budget_max())
+			var v := int(bu[k])
+			if old_sliders and is_post(k):
+				v = maxi(0, v - budget_default())
+			n.gov.budget[k] = clampi(v, 0, budget_max(k))
 	if d.has("disinherit_month"):
 		n.gov.disinherit_month = int(d.disinherit_month)
 	var h: Dictionary = d.get("heir", {})
@@ -1406,27 +1507,53 @@ func _ai_estates(g, n) -> void:
 			return
 
 
-## AI budget: tighten the purse when poor, spend on court and research when rich, pay the army in war.
+## AI budget: taxes up when poor (if the burghers can take it), down when unrest is high; then the points
+## go one by one to the post with the best weight x falling return. Poor realms keep half the points
+## unspent (posts cost gold), at war the army and fleet come first.
 func _ai_budget(g, n) -> void:
 	var war: bool = g.is_at_war(n.tag)
 	var poor: bool = n.gold < 20.0 + n.expenses * 3.0 or n.income - n.expenses < 0.0
 	var rich: bool = n.gold > 300.0 + n.expenses * 12.0
-	var want := {"steuern": 2, "hof": 2, "heer": 3 if war else 2, "bildung": 2}
+	var tax := 2
+	if poor and n.gov.estates.get("buerger", 50.0) > 40.0:
+		tax = 3
+	elif n.stability < -30.0:
+		tax = 1
+	var w := {"hof": 1.0, "bildung": 1.15, "heer": 2.2 if war else 0.8, "flotte": (1.0 if war else 0.35) if n.ships >= 5.0 else 0.05,
+			"bau": 1.0, "verwaltung": 0.9 + (0.8 if n.stability < 0.0 else 0.0), "kirche": 0.5 + (0.6 if n.stability < 0.0 else 0.0),
+			"gesandte": 0.4 + clampf(n.ae / 50.0, 0.0, 1.0)}
+	if rich:
+		w.hof += 0.5
+	var want := {"steuern": tax}
+	for b in posts():
+		want[b.id] = 0
+	var bp: Dictionary = cfg.get("budget_points", {})
+	var pool: int = int(bp.get("base", 4)) + int(n.rank) * int(bp.get("per_rank", 1)) + int(n.tech.adm / maxi(1, int(bp.get("per_adm_tech", 9)))) + tax - budget_default() + int(round(n.modv("budget_points")))
 	if poor:
-		want.hof = 1
-		want.bildung = 1
-		want.heer = 2 if war else 1
-		if n.gov.estates.get("buerger", 50.0) > 40.0:
-			want.steuern = 3
-	elif rich:
-		want.hof = 3
-		want.bildung = 3
+		pool = pool / 3
+	elif not rich:
+		pool = (pool + 1) / 2  # the AI's other gold sinks (companies, buildings) come first until it is rich
+	var c: Array = cfg.get("budget_curve", [1.0, 0.8, 0.6, 0.4])
+	for i in maxi(0, pool):
+		var best := ""
+		var best_v := 0.0
+		for id in w:
+			if not budget_by_id.has(id) or int(want[id]) >= mini(budget_max(id), c.size()):
+				continue
+			var v: float = float(w[id]) * float(c[int(want[id])]) * (0.5 if poor and float(budget_by_id[id].get("cost", 0.0)) > 0.0 else 1.0)
+			if v > best_v:
+				best_v = v
+				best = id
+		if best == "":
+			break
+		want[best] = int(want[best]) + 1
 	var changed := false
 	for id in want:
-		if budget_by_id.has(id) and budget_step(n, id) != want[id]:
-			n.gov.budget[id] = want[id]
+		if budget_by_id.has(id) and budget_step(n, id) != int(want[id]):
+			n.gov.budget[id] = int(want[id])
 			changed = true
 	if changed:
+		fit_budget(n)
 		_changed(g, n)
 
 
