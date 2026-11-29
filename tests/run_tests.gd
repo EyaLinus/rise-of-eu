@@ -22,6 +22,7 @@ func _init() -> void:
 		"test_separate_peace", "test_tired_ai_seeks_peace", "test_ai_marriage_and_generals", "test_ai_access_and_guarantee", "test_income_bonus_and_army_cost",
 		"test_difficulty",
 		"test_march_time_and_terrain", "test_interception", "test_battle_rounds",
+		"test_auto_army_rally",
 		"test_naval",
 		"test_sea_map",
 		"test_ai_peace_spending",
@@ -1811,6 +1812,65 @@ func test_buildings() -> void:
 	g2.from_dict(JSON.parse_string(text))
 	check(JSON.stringify(g2.to_dict()) == text, "economy state survives save/load")
 	check(g2.provinces[q.id].loc.get("unrest", 0.0) < 0.0, "building cache is rebuilt on load")
+
+
+func test_auto_army_rally() -> void:
+	var g = new_game("FRA", 12)
+	g.nations.FRA.truces.erase("BUR")
+	g.nations.BUR.truces.erase("FRA")
+	g.nations.FRA.army_stance = "attack"
+	check(g.declare_war("FRA", "BUR") == "", "war declared")
+	for a in g.armies.duplicate():
+		if a.owner == "FRA" or g.at_war("FRA", a.owner):
+			g.armies.erase(a)
+	g.armies_dirty()
+	var bur: int = g.nations.BUR.capital
+	var foe = g.spawn_army("BUR", bur, 100.0)
+	foe.power = 1.0
+	var spots: Array = []
+	for pid in g.provinces_of("FRA"):
+		if spots.size() < 4 and g.provinces[pid].controller == "FRA":
+			spots.append(pid)
+	var mine := []
+	for pid in spots:
+		var a = g.spawn_army("FRA", pid, 30.0)
+		a.power = 1.0
+		mine.append(a)
+	mine[0].regs = 32.0  # the main army
+	g.month = 0 if "FRA".hash() % 2 == 0 else 1  # control_armies works on even months per realm
+	g.ai.control_armies(g, "FRA")
+	var to_main := 0
+	for a in mine.slice(1):
+		if a.target == mine[0].pid or a.target == mine[0].target or a.pid == mine[0].pid:
+			to_main += 1
+		check(a.target != bur, "a 30-stack does not attack a 100-stack alone")
+	check(to_main == 3, "weak auto armies march to the main army (%d of 3)" % to_main)
+	check(mine[0].target != bur, "the main army does not attack the 100-stack alone either")
+	# once together in one province, the auto armies join into one stack
+	for a in mine:
+		a.pid = mine[0].pid
+		a.path = []
+		a.target = -1
+	g._merge_ai_stacks()
+	var left := 0
+	for a in g.armies_of("FRA"):
+		left += 1
+	check(left == 1, "auto armies in one province merge (%d left)" % left)
+	# hand-led armies of the player are never merged by the automation
+	var hand = g.spawn_army("FRA", mine[0].pid, 5.0)
+	hand.auto = false
+	g._merge_ai_stacks()
+	check(g.armies.has(hand), "a hand-led army keeps its own stack")
+	# a crushing defeat wipes the loser out instead of letting it limp home
+	var w = g.war_between("FRA", "BUR")
+	var big = g.spawn_army("FRA", bur, 60.0)
+	var small = g.spawn_army("BUR", bur, 12.0)
+	big.power = 1.0
+	small.power = 1.0
+	g.armies.erase(foe)
+	g._battle(w, [big], [small], bur)
+	check(not g.armies.has(small), "a five times bigger army wipes the smaller one out")
+	check(big.regs > 50.0, "the winner of a lopsided battle keeps most of its men (%.1f)" % big.regs)
 
 
 func test_army_stances() -> void:

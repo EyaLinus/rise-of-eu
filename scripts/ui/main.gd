@@ -3492,7 +3492,7 @@ func _panel_army(id: int) -> void:
 	elif selected_army == a.id:
 		side_box.add_child(_lbl("👉 Tippe auf eine Provinz, um die Armee dorthin zu schicken. Lange drücken zeigt nur Infos.", 16, Color(0.8, 0.85, 0.6)))
 	side_box.add_child(_grid([
-		_btn("⚔️ Angriff", func(): _set_stance(a, "attack"), "KI führt die Armee: sucht Schlachten und belagert."),
+		_btn("⚔️ Angriff", func(): _set_stance(a, "attack"), "KI führt die Armee: sammelt sich mit anderen Auto-Armeen zum Hauptheer, greift nur mit klarer Übermacht an, belagert und weicht stärkeren Heeren aus."),
 		_btn("🛡️ Abwehr", func(): _set_stance(a, "defend"), "KI führt die Armee nur im eigenen und verbündeten Land."),
 		_btn("✋ Manuell", func(): _set_stance(a, ""), "Du gibst die Befehle.")], 3))
 	var orders := []
@@ -4569,7 +4569,7 @@ func _panel_wars() -> void:
 	var st: String = game.nations[me].army_stance
 	side_box.add_child(_lbl("🛡️ Armeeführung (gilt auch für neue Armeen): " + {"attack": "⚔️ Angriff", "defend": "🛡️ Abwehr", "": "✋ Manuell"}[st], 16))
 	side_box.add_child(_grid([
-		_btn("⚔️ Angriff", func(): _set_all_stance("attack"), "Alle Armeen kämpfen selbstständig: Schlachten suchen, belagern."),
+		_btn("⚔️ Angriff", func(): _set_all_stance("attack"), "Alle Armeen kämpfen selbstständig: sie sammeln sich zum Hauptheer, greifen nur mit klarer Übermacht an und belagern."),
 		_btn("🛡️ Abwehr", func(): _set_all_stance("defend"), "Alle Armeen schützen selbstständig dein und verbündetes Land."),
 		_btn("✋ Manuell", func(): _set_all_stance(""), "Du gibst alle Befehle selbst.")], 3))
 	var arms: Array = game.armies_of(me)

@@ -371,8 +371,9 @@ static func fight_round(g, b: Battle) -> bool:
 	var pa: float = side_power(g, b, true) * g.rng.randf_range(0.85, 1.15)
 	var pd: float = side_power(g, b, false) * g.rng.randf_range(0.85, 1.15)
 	var r: float = clampf(pa / maxf(pd, 0.01), 0.25, 4.0)
-	var hit_def: float = pow(r, 0.75)
-	var hit_att: float = pow(1.0 / r, 0.75)
+	var ex := float(g.bal.battle_odds_exp)  # 1.0: twice the power deals twice the losses
+	var hit_def: float = pow(r, ex)
+	var hit_att: float = pow(1.0 / r, ex)
 	var cas: float = float(g.bal.battle_round_loss) * (float(g.bal.battle_skirmish_mult) if b.round == 0 else 1.0)
 	var ld := _bleed(b.def, cas * hit_def)
 	var la := _bleed(b.att, cas * hit_att)
@@ -402,8 +403,21 @@ static func finish(g, b: Battle, war, att_wins: bool) -> void:
 	g.stats.battles += 1
 	var win: Array = b.att if att_wins else b.def
 	var lose: Array = b.def if att_wins else b.att
-	var ratio: float = clampf(side_regs(win) / maxf(side_regs(lose), 0.01), 0.5, 2.0)
-	var lost: float = (b.lost_def if att_wins else b.lost_att) + _bleed(lose, minf(0.6, float(g.bal.battle_pursuit_loss) * ratio * Units.pursuit_mult(g, win)))
+	# pursuit: the beaten side flees and is cut down, the more so the bigger the winner
+	var ratio: float = clampf(side_regs(win) / maxf(side_regs(lose), 0.01), 0.5, float(g.bal.battle_pursuit_ratio_max))
+	var lost: float = (b.lost_def if att_wins else b.lost_att) + _bleed(lose, minf(float(g.bal.battle_pursuit_cap),
+			float(g.bal.battle_pursuit_loss) * ratio * Units.pursuit_mult(g, win)))
+	# a crushed army (winner three times its size after the battle) is wiped out, not chased home
+	var wiped := side_regs(win) >= float(g.bal.battle_wipe_ratio) * side_regs(lose)
+	if wiped:
+		lost += _bleed(lose, 1.0)
+	if g.has_meta("battle_probe"):  # tools/war_probe.gd: [loser regs, loser lost, winner regs, winner lost]
+		var wl: float = b.lost_att if att_wins else b.lost_def
+		var pr: Array = g.get_meta("battle_probe")
+		pr[0] += side_regs(lose) + lost
+		pr[1] += lost
+		pr[2] += side_regs(win) + wl
+		pr[3] += wl
 	for a in win:
 		a.power = maxf(0.0, a.power - g.power_max(a.owner) * float(g.bal.army_power_loss_win))
 	for a in lose:
@@ -458,6 +472,9 @@ static func finish(g, b: Battle, war, att_wins: bool) -> void:
 	if b.round >= 6:  # six months or more at 1 round per month
 		for t in involved:
 			g.fire_event(t, "war_long_battle")
+	if wiped:
+		g.stats.armies_wiped = g.stats.get("armies_wiped", 0) + 1
+		g.log_msg("💀 Das Heer von %s bei %s wurde vollständig aufgerieben." % [g.nations[lose[0].owner].name, g.provinces[b.pid].name], involved)
 	for a in lose:
 		g._retreat(a)
 

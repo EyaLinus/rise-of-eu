@@ -1594,8 +1594,8 @@ func _merge_ai_stacks() -> void:
 	var seen := {}  # "tag:pid" -> first army there
 	var again := {}
 	for a in armies:
-		if a.owner == player or Warfare.in_battle(self, a):
-			continue
+		if (a.owner == player and not a.auto) or Warfare.in_battle(self, a):
+			continue  # the player's hand-led armies stay as they are; auto armies join up like the AI's
 		var key := "%s:%d" % [a.owner, a.pid]
 		if seen.has(key):
 			again[key] = a
@@ -1604,7 +1604,7 @@ func _merge_ai_stacks() -> void:
 	for key in again:
 		var a: Army = again[key]
 		if not is_at_war(a.owner) or Warfare.home_land(self, a.pid, a.owner) or Warfare.supply_load(self, a.pid, a.owner) <= Warfare.supply_limit(self, a.pid, a.owner):
-			merge_armies(a.owner, a.pid)
+			merge_armies(a.owner, a.pid, a.owner == player)
 
 
 func _side_power(arms: Array, pid: int) -> float:
@@ -2736,10 +2736,10 @@ func disband(army: Army, count: float) -> void:
 		armies_dirty()
 
 
-func merge_armies(tag: String, pid: int) -> void:
+func merge_armies(tag: String, pid: int, only_auto: bool = false) -> void:
 	var here := []
 	for a in armies_in(pid):
-		if a.owner == tag and not Warfare.in_battle(self, a):
+		if a.owner == tag and not Warfare.in_battle(self, a) and (a.auto or not only_auto):
 			here.append(a)
 	for i in range(1, here.size()):
 		var tot: float = here[0].regs + here[i].regs
