@@ -203,6 +203,7 @@ func _tax_card(b: Dictionary) -> Control:
 		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if i == cur:
 			bt.add_theme_stylebox_override("normal", UiTheme.box("button_pressed", 6))
+			bt.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
 		row.append(bt)
 	v.add_child(m._row(row))
 	var eff: Dictionary = gv.budget_effects(b.id, cur)
