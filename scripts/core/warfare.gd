@@ -404,11 +404,13 @@ static func finish(g, b: Battle, war, att_wins: bool) -> void:
 	var win: Array = b.att if att_wins else b.def
 	var lose: Array = b.def if att_wins else b.att
 	# pursuit: the beaten side flees and is cut down, the more so the bigger the winner
+	var start_ratio: float = (side_regs(win) + (b.lost_att if att_wins else b.lost_def)) \
+			/ maxf(side_regs(lose) + (b.lost_def if att_wins else b.lost_att), 0.01)
 	var ratio: float = clampf(side_regs(win) / maxf(side_regs(lose), 0.01), 0.5, float(g.bal.battle_pursuit_ratio_max))
 	var lost: float = (b.lost_def if att_wins else b.lost_att) + _bleed(lose, minf(float(g.bal.battle_pursuit_cap),
 			float(g.bal.battle_pursuit_loss) * ratio * Units.pursuit_mult(g, win)))
-	# a crushed army (winner three times its size after the battle) is wiped out, not chased home
-	var wiped := side_regs(win) >= float(g.bal.battle_wipe_ratio) * side_regs(lose)
+	# an army that took on three times its numbers is wiped out, not chased home
+	var wiped := start_ratio >= float(g.bal.battle_wipe_ratio)
 	if wiped:
 		lost += _bleed(lose, 1.0)
 	if g.has_meta("battle_probe"):  # tools/war_probe.gd: [loser regs, loser lost, winner regs, winner lost]

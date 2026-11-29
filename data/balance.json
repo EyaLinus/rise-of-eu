@@ -35,7 +35,7 @@
   "battle_skirmish_mult": 0.5,
   "battle_round_morale": 0.22,
   "battle_max_rounds": 10,
-  "battle_pursuit_loss": 0.18,
+  "battle_pursuit_loss": 0.15,
   "battle_pursuit_ratio_max": 3.0,
   "battle_pursuit_cap": 0.8,
   "battle_odds_exp": 1.0,
