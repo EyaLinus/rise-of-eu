@@ -1510,13 +1510,32 @@ func _draw_hatch(ci: CanvasItem, poly: PackedVector2Array, bb: Rect2, c: Color) 
 		x += step
 
 
+## Map names never overlap: labels are placed greedily by importance (selected province, the player's
+## land, sieges, development; for realms the player and then size) and a label that would cover one
+## already placed is skipped. Zooming in shows the skipped ones. Only on-screen labels are sorted.
 func _draw_labels() -> void:
+	var placed := {}  # grid cell -> rects placed there (keeps the overlap test cheap with many labels)
+	var me: String = game.player
 	if zoom >= 1.1:
 		var fs := int(clampf(11.0 * zoom, 12.0, 18.0) * label_scale)
+		var view := Rect2(Vector2.ZERO, size)
+		var cand := []
 		for p in game.provinces:
 			var s := to_screen(p.center)
-			if not Rect2(Vector2.ZERO, size).has_point(s) or not known(p.id):
+			if not view.has_point(s) or not known(p.id):
 				continue
+			var pri: float = p.dev
+			if p.id == selected_pid:
+				pri += 1e6
+			if p.owner == me and me != "":
+				pri += 1e4
+			if p.siege > 0.0:
+				pri += 1e3
+			cand.append([pri, p, s])
+		cand.sort_custom(func(x, y): return x[0] > y[0] if x[0] != y[0] else x[1].id < y[1].id)
+		for c in cand:
+			var p = c[1]
+			var s: Vector2 = c[2]
 			var txt: String = p.name
 			if p.siege > 0.0:
 				txt += " 🔥%d%%" % int(p.siege)
@@ -1530,26 +1549,62 @@ func _draw_labels() -> void:
 				txt += " " + marks
 			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			var pos := s + Vector2(-w / 2, -ARMY_R - 4)
+			if not _label_free(placed, Rect2(pos + Vector2(-2, -fs * 0.9), Vector2(w + 4, fs * 1.1))):
+				continue
 			draw_string_outline(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
 			draw_string(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
 	else:
-		var fs := int(clampf(16.0 * zoom + 4.0, 10.0, 22.0))
+		var view := Rect2(Vector2(-300, -60), size + Vector2(600, 120))
+		var cand := []
 		for rl in _realm_labels:
 			var tag: String = rl[0]
 			var s := to_screen(rl[1])
-			if not Rect2(Vector2(-300, -60), size + Vector2(600, 120)).has_point(s) or not known(game.nations[tag].capital):
+			if not view.has_point(s) or not known(game.nations[tag].capital):
 				continue
+			cand.append([(1e6 if tag == me else 0.0) + float(rl[2]), rl, s])
+		cand.sort_custom(func(x, y): return x[0] > y[0] if x[0] != y[0] else x[1][0] < y[1][0])
+		for c in cand:
+			var rl: Array = c[1]
+			var tag: String = rl[0]
+			var s: Vector2 = c[2]
 			var txt: String = game.nations[tag].name
 			var big := clampf(sqrt(float(rl[2])) / 3.0, 1.0, 1.6)
-			fs = int(clampf((16.0 * zoom + 4.0) * big, 12.0, 30.0) * label_scale)
+			var fs := int(clampf((16.0 * zoom + 4.0) * big, 12.0, 30.0) * label_scale)
 			var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			var pos := s + Vector2(-w / 2, -ARMY_R - 4)
 			var flag := Icons.flag(tag)
+			var fsz := Vector2(fs * 1.5, fs) if flag != null else Vector2.ZERO
+			var left := fsz.x + 4.0 if flag != null else 0.0
+			if not _label_free(placed, Rect2(pos + Vector2(-left - 2, -fs * 0.9), Vector2(w + left + 4, fs * 1.1))):
+				continue
 			if flag != null:
-				var fsz := Vector2(fs * 1.5, fs)
 				draw_texture_rect(flag, Rect2(pos + Vector2(-fsz.x - 4, -fs * 0.85), fsz), false)
 			draw_string_outline(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.9))
 			draw_string(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+
+
+const LABEL_CELL := 128.0
+
+
+## True (and the rect is reserved) when r overlaps no label placed so far. placed is a grid of
+## LABEL_CELL-sized screen cells, so each test only looks at the labels nearby.
+static func _label_free(placed: Dictionary, r: Rect2) -> bool:
+	var x0 := int(floorf(r.position.x / LABEL_CELL))
+	var x1 := int(floorf(r.end.x / LABEL_CELL))
+	var y0 := int(floorf(r.position.y / LABEL_CELL))
+	var y1 := int(floorf(r.end.y / LABEL_CELL))
+	for cx in range(x0, x1 + 1):
+		for cy in range(y0, y1 + 1):
+			for q in placed.get(Vector2i(cx, cy), []):
+				if q.intersects(r):
+					return false
+	for cx in range(x0, x1 + 1):
+		for cy in range(y0, y1 + 1):
+			var k := Vector2i(cx, cy)
+			if not placed.has(k):
+				placed[k] = []
+			placed[k].append(r)
+	return true
 
 
 ## Label anchor for a nation: the owned province closest to the development-weighted center of its land

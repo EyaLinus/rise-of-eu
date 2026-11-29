@@ -1,0 +1,1 @@
+- **Keine übereinanderliegenden Namen mehr auf der Karte:** Provinz- und Reichsnamen überdecken sich nicht mehr („VeronaVenedig“, „Niederlande“ unter „Braunschweig-Lüneburg“, Savoyen auf Genua). Wichtige Namen haben Vorrang (ausgewählte Provinz, das eigene Land, Belagerungen, große Reiche); ein Name, der einen anderen verdecken würde, erscheint erst beim Hineinzoomen.
