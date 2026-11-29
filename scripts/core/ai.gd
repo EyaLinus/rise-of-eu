@@ -5,6 +5,7 @@ extends RefCounted
 const Warfare = preload("res://scripts/core/warfare.gd")
 
 var _no_tech := {}  # tag+category -> [year, techs owned] of the last search that found nothing to research
+var _threat := {}  # control_armies: province -> enemy power standing in it or stepping into it next
 var _friends := {}  # control_armies: province -> regiments of non-enemy armies standing in or marching to it
 
 
@@ -638,14 +639,82 @@ func control_armies(g, tag: String) -> void:
 		return
 	var enemy_power := {}
 	_friends = {}
+	_threat = {}
 	for e in g.armies:
 		if enemies.has(e.owner):
-			enemy_power[e.pid] = enemy_power.get(e.pid, 0.0) + g.command_regs(e) * g.combat_mult(e.owner) * g.power_factor(e)
+			var ep: float = g.command_regs(e) * g.combat_mult(e.owner) * g.power_factor(e)
+			enemy_power[e.pid] = enemy_power.get(e.pid, 0.0) + ep
+			_threat[e.pid] = _threat.get(e.pid, 0.0) + ep
+			# an army on the march is a threat to the province it steps into next as well
+			if e.path.size() >= 2 and int(e.path[1]) != e.pid:
+				_threat[int(e.path[1])] = _threat.get(int(e.path[1]), 0.0) + ep
 		else:
 			var at: int = e.target if e.target >= 0 else e.pid
 			_friends[at] = _friends.get(at, 0.0) + e.regs
+	var rallied: Dictionary = _rally(g, mine, enemy_power)
 	for a in mine:
-		_command(g, a, enemies, enemy_power)
+		if not rallied.has(a):
+			_command(g, a, enemies, enemy_power)
+
+
+func _power(g, a) -> float:
+	return g.command_regs(a) * g.combat_mult(a.owner) * g.power_factor(a)
+
+
+## Concentration of force: armies too weak to beat the biggest enemy stack near the main army march to
+## the main army (or to where it is heading) instead of besieging alone and getting picked off one by
+## one. A main army too weak on its own waits in safety for them. Returns the armies given an order.
+func _rally(g, mine: Array, enemy_power: Dictionary) -> Dictionary:
+	var out := {}
+	var free: Array = mine.filter(func(a): return not g.Warfare.in_battle(g, a))
+	if free.size() < 2:
+		return out
+	var main = free[0]
+	for a in free:
+		if _power(g, a) > _power(g, main):
+			main = a
+	var tag: String = main.owner
+	var reach := int(g.bal.ai_rally_reach)
+	# biggest enemy stack within reach of the main army, and how far each province is
+	var dist := {main.pid: 0}
+	var queue := [main.pid]
+	var head := 0
+	var top := 0.0
+	while head < queue.size():
+		var cur: int = queue[head]
+		head += 1
+		top = maxf(top, enemy_power.get(cur, 0.0))
+		if dist[cur] >= reach:
+			continue
+		for nb in g.provinces[cur].adj:
+			if not dist.has(nb):
+				dist[nb] = dist[cur] + 1
+				queue.append(nb)
+	if top <= 0.0:
+		return out
+	var need: float = top * float(g.bal.ai_attack_ratio)
+	var spot: int = main.target if main.target >= 0 else main.pid
+	var coming := 0
+	for a in free:
+		if a == main or not dist.has(a.pid):
+			continue
+		var pa: float = _power(g, a)
+		if pa >= need or _threatened(g, a.pid, _threat, pa):
+			continue  # strong enough alone, or about to be caught: _command decides (flee)
+		out[a] = true
+		if a.pid == spot or a.pid == main.pid:
+			continue
+		coming += 1
+		var to: int = main.pid if dist.get(spot, reach + 1) > dist[main.pid] + 2 else spot
+		if a.target != to:
+			g.move_army(a, to)
+	# the main army alone is no match: hold a safe friendly spot until the others have joined
+	if coming > 0 and _power(g, main) < need and _friendly(g, tag, g.provinces[main.pid].controller) \
+			and not _threatened(g, main.pid, _threat, _power(g, main)):
+		main.target = -1
+		main.path = []
+		out[main] = true
+	return out
 
 
 ## Provinces an army in "defend" stance may fight in: own, allied and vassal land.
@@ -667,10 +736,11 @@ func _command(g, a, enemies: Array, enemy_power: Dictionary) -> void:
 			return
 	# flee from a much stronger neighbour to the nearest safe friendly province (marching to a far
 	# capital just gets the army caught on the way since armies march at similar speeds)
+	var flee := float(g.bal.ai_flee_ratio)
 	for nb in g.provinces[a.pid].adj:
-		if enemy_power.get(nb, 0.0) > my_power * 1.4 and enemy_power.get(a.pid, 0.0) == 0.0:
+		if _threat.get(nb, 0.0) > my_power * flee and enemy_power.get(a.pid, 0.0) == 0.0:
 			var safe: int = _nearest(g, a, func(pid): return _friendly(g, tag, g.provinces[pid].controller) \
-					and not _threatened(g, pid, enemy_power, my_power))
+					and not _threatened(g, pid, _threat, my_power))
 			if safe >= 0 and safe != a.target:
 				g.move_army(a, safe)
 			if safe >= 0:
@@ -699,7 +769,16 @@ func _command(g, a, enemies: Array, enemy_power: Dictionary) -> void:
 		if not allowed:
 			s = -1e9
 		elif ep > 0.0:
-			if ep < my_power * 0.9:
+			# attack only with clearly better odds: terrain of the holder and enemies next door count
+			var foe: float = ep
+			if enemies.has(p.controller) or not _friendly(g, tag, p.controller):
+				foe *= 1.0 + float(g.Warfare.terrain(g, cur).defense)
+			var near := 0.0
+			for nb in p.adj:
+				near = maxf(near, enemy_power.get(nb, 0.0))
+			foe += 0.5 * near
+			var help: float = _friends.get(cur, 0.0) - (a.regs if (a.target if a.target >= 0 else a.pid) == cur else 0.0)
+			if foe * float(g.bal.ai_attack_ratio) <= my_power + maxf(0.0, help) * g.combat_mult(tag) * 0.5:
 				s = 80.0 + ep - d * 6.0
 		elif enemies.has(p.controller):
 			s = 40.0 + p.dev - d * 5.0
@@ -767,7 +846,7 @@ func _threatened(g, pid: int, enemy_power: Dictionary, my_power: float) -> bool:
 	if enemy_power.get(pid, 0.0) > 0.0:
 		return true
 	for nb in g.provinces[pid].adj:
-		if enemy_power.get(nb, 0.0) > my_power * 1.4:
+		if enemy_power.get(nb, 0.0) > my_power * float(g.bal.ai_flee_ratio):
 			return true
 	return false
 
