@@ -51,6 +51,20 @@ var _terrain_tiles: Array = []  # TextureRects of the painted map (map.json "ter
 var terrain_tile_defs: Array = []  # [file, x, y, w, h] in map pixels; open sea without a tile is plain SEA_DEEP
 var _world: Node2D  # container of the world layer pieces (map_world_layer.gd)
 var _world_zoom := -1.0
+## World-layer zoom: line widths and level-of-detail bands of the world layer pieces follow this, not the
+## live zoom. While a pinch or the mouse wheel is zooming it only catches up when the live zoom has moved
+## ZOOM_REBAKE_RATIO away, and once the zoom has rested for ZOOM_SETTLE_S; in between the container's
+## transform scales the recorded pieces (lines a little thicker or thinner for a moment). Re-recording the
+## borders, roads, cities and sea lines on every zoom step was what made zooming stutter on phones.
+var _wz := 0.8
+var _zoom_moved_at := -10.0
+const ZOOM_REBAKE_RATIO := 1.3
+const ZOOM_SETTLE_S := 0.2
+var _hatched := {}  # pid -> true: province pieces with stripes (their stroke width follows the zoom)
+## Border segments sorted by kind (thin, coast, nation, realm, front), rebuilt only when the borders
+## piece's content (owners, map mode, war sides) changed, so a zoom step only restyles the lines.
+var _border_key = null
+var _border_segs: Array = []
 const WorldLayer = preload("res://scripts/ui/map_world_layer.gd")
 var _layers: Array = []  # every piece of the world layer, in draw order
 var _prov_layers: Array = []  # pid -> its fill piece
@@ -311,9 +325,19 @@ func _add_layer(kind: String, pid: int = -1) -> Node2D:
 	return l
 
 
-## Redraws everything, including the whole world layer. Call this (not queue_redraw) after the game
-## state, the map mode or the selection changed; queue_redraw() alone only redraws the screen-space overlay.
+## Updates the map after the game state, the map mode or the selection changed: the overlay is redrawn,
+## of the world layer the pieces whose content changed (see _layer_content). Call this, not queue_redraw():
+## queue_redraw() alone only redraws the screen-space overlay. refresh_all() re-records every piece.
 func refresh() -> void:
+	_wz = zoom
+	_world_zoom = zoom
+	_refresh_world(false)
+	queue_redraw()
+
+
+func refresh_all() -> void:
+	_wz = zoom
+	_world_zoom = zoom
 	_refresh_world(true)
 	queue_redraw()
 
@@ -330,30 +354,62 @@ func _refresh_world(force: bool) -> void:
 		return
 	_build_mode_data()
 	_update_sight()
+	var live := zoom
+	zoom = _wz  # the pieces are recorded at the world-layer zoom
 	world_redraws = 0
 	for l in _layers:
-		var sig = _layer_sig(l)
-		if force or typeof(sig) != typeof(l.sig) or sig != l.sig:
-			if l.kind == "borders":
+		var content = _layer_content(l)
+		var sig := [_layer_zoom_key(l), content]
+		if force or l.sig == null or sig[1] != l.sig[1] or sig[0] != l.sig[0]:
+			if l.kind == "borders" and (force or l.sig == null or sig[1] != l.sig[1]):
 				_build_realm_labels()
 			l.sig = sig
 			l.queue_redraw()
 			world_redraws += 1
+	zoom = live
 	_update_fog()
 
 
-## What a piece of the world layer shows, as a value to compare with next month's.
-func _layer_sig(l) -> Variant:
+## Zoom step: of the world layer only the pieces whose look depends on the zoom (line widths, level of
+## detail) are redrawn, and their content is not looked at again (it did not change).
+func _refresh_zoom() -> void:
+	if _world == null or game == null:
+		return
+	var live := zoom
+	zoom = _wz
+	world_redraws = 0
+	for l in _layers:
+		if l.sig == null or l.kind == "bg" or l.kind == "prov" and not _hatched.has(l.pid):
+			continue
+		var zk = _layer_zoom_key(l)
+		if zk != l.sig[0]:
+			l.sig = [zk, l.sig[1]]
+			l.queue_redraw()
+			world_redraws += 1
+	zoom = live
+
+
+## Lets the world layer catch up with the live zoom (see _wz).
+func _rebake_zoom() -> void:
+	_wz = zoom
+	_refresh_zoom()
+
+
+## What a piece of the world layer shows, without the zoom: compared with next month's to skip redraws.
+func _layer_content(l) -> Variant:
 	match l.kind:
 		"prov":
 			var p = game.provinces[l.pid]
-			var c := province_color(p)
 			var hatch = _hatch_color(p)
-			return [map_mode, c, hatch, zoom if hatch != null else 0.0, sees(l.pid)]
+			if hatch != null:
+				_hatched[l.pid] = true
+			else:
+				_hatched.erase(l.pid)
+			return [map_mode, province_color(p), hatch, sees(l.pid), known(l.pid), p.owner]
 		"terrain":  # rivers + landscape sprites: only the zoom band (level of detail) and war mode change them
-			return [map_mode == MODE_WAR, _terrain_lod()]
+			return map_mode == MODE_WAR
 		"borders":
-			var parts := [map_mode, zoom, game.player]
+			var parts := [map_mode, game.player]
 			for p in game.provinces:
 				parts.append(p.owner)
 			if map_mode == MODE_WAR:
@@ -365,22 +421,39 @@ func _layer_sig(l) -> Variant:
 			parts.append(alive)
 			return hash(parts)
 		"roads":
-			var parts := [map_mode, zoom]
+			var parts := [map_mode]
 			for p in game.provinces:
 				if int(p.buildings.get("road", 0)) > 0:
 					parts.append([p.id, p.buildings.road, p.owner, p.controller])
 			return hash(parts)
 		"cities":
-			var parts := [map_mode, zoom]
+			var parts := [map_mode]
 			for p in game.provinces:
 				parts.append([p.urban, p.dev >= CITY_VILLAGE_DEV, p.dev >= CITY_BIG_DEV, p.buildings.get("harbor", 0) > 0, p.buildings.get("fortress", 0) > 0])
 			parts.append(game.lm_ver)
 			return hash(parts)
 		"sea":
-			return hash([zoom, game.player, game.sea_blocked.get(game.player, {}), map_mode == MODE_WAR])
+			return hash([game.player, game.sea_blocked.get(game.player, {}), map_mode == MODE_WAR])
 		"seadeco":
-			return [map_mode == MODE_WAR, _sea_deco_frame, zoom, _fog_sig]
+			return [map_mode == MODE_WAR, _sea_deco_frame, _fog_sig]
 	return 0  # "bg" never changes
+
+
+## The part of a piece's look that follows the zoom (called with zoom = world-layer zoom). Sprites drawn
+## at a fixed map size (cities, landmarks) only change with their level-of-detail band.
+func _layer_zoom_key(l) -> Variant:
+	match l.kind:
+		"prov":
+			return zoom if _hatched.has(l.pid) else 0.0
+		"terrain":
+			return _terrain_lod()
+		"cities":
+			return 0 if zoom < 0.55 else (1 if zoom < CITY_VILLAGE_ZOOM else (2 if zoom < CITY_HARBOR_ZOOM else 3))
+		"roads":
+			return zoom if zoom >= ROAD_ZOOM else -1.0
+		"borders", "sea", "seadeco":
+			return zoom
+	return 0.0
 
 
 ## Stripes over a province: another faith (faith mode), a colony being founded, an occupier. null = none.
@@ -444,7 +517,10 @@ func _sync_terrain() -> void:
 		_world.scale = Vector2(zoom, zoom)
 		if zoom != _world_zoom:  # line widths and zoom thresholds depend on it (plain fills do not)
 			_world_zoom = zoom
-			_refresh_world(false)
+			_zoom_moved_at = _now()
+			var ratio := zoom / maxf(_wz, 0.01)
+			if ratio > ZOOM_REBAKE_RATIO or ratio < 1.0 / ZOOM_REBAKE_RATIO:
+				_rebake_zoom()
 	var view := Rect2(-offset / zoom, size / zoom).grow(8.0)
 	for r in _terrain_tiles:
 		var rc: Rect2 = r.get_meta("rect")
@@ -620,6 +696,13 @@ func _build_mode_data() -> void:
 func _draw_layer(ci) -> void:
 	if game == null:
 		return
+	var live := zoom
+	zoom = _wz  # recorded at the world-layer zoom, the container's transform does the rest
+	_draw_layer_at(ci)
+	zoom = live
+
+
+func _draw_layer_at(ci) -> void:
 	match ci.kind:
 		"bg":
 			if not has_terrain:
@@ -835,6 +918,7 @@ var _rivers: Array = []
 var _river_tiles: Array = []  # [Rect2 on the map, Rect2 in the atlas]
 var _river_atlas: Texture2D
 var _rivers_loaded := false
+var _river_segs := {}  # width -> segment pairs of all rivers that wide (built on first use)
 const RIVER_INK := Color(0.16, 0.3, 0.45, 0.85)
 const RIVER_PIXEL_ZOOM := 0.8  # from here on the pixel-art rivers
 
@@ -875,8 +959,19 @@ func _draw_rivers(ci: CanvasItem) -> void:
 		for t in _river_tiles:
 			ci.draw_texture_rect_region(_river_atlas, t[0], t[1])
 		return
-	for r in _rivers:
-		ci.draw_polyline(r[0], RIVER_INK, 1.0 + 0.6 * r[1], true)
+	# zoomed out the courses are under a screen pixel wide: one segment list per width instead of one
+	# antialiased polyline per river (a draw call each, ~400 per frame)
+	if _river_segs.is_empty():
+		for r in _rivers:
+			var w: float = 1.0 + 0.6 * r[1]
+			if not _river_segs.has(w):
+				_river_segs[w] = PackedVector2Array()
+			var pts: PackedVector2Array = r[0]
+			for i in pts.size() - 1:
+				_river_segs[w].append(pts[i])
+				_river_segs[w].append(pts[i + 1])
+	for w in _river_segs:
+		ci.draw_multiline(_river_segs[w], RIVER_INK, w)
 
 
 ## Small landscape sprites (tools/art/terrain_glyphs.py): woods, dunes or an oasis palm, reeds, hills.
@@ -927,13 +1022,19 @@ const GLYPH_TINT := Color(0.96, 0.94, 0.88, 0.72)  # landscape sprites sit in th
 func _draw_terrain_glyphs(ci: CanvasItem) -> void:
 	if zoom < 0.55 or map_mode == MODE_WAR:
 		return
+	var by_tex := {}  # one batch per sprite kind (see _draw_cities)
 	for p in game.provinces:
 		for g in _glyphs_for(p):
 			var tex := Icons.texture(g[0])
 			if tex == null:
 				continue
+			if not by_tex.has(tex):
+				by_tex[tex] = []
 			var sz: Vector2 = tex.get_size() * 0.5
-			ci.draw_texture_rect(tex, Rect2(g[1] - sz / 2.0, sz), false, GLYPH_TINT)
+			by_tex[tex].append(Rect2(g[1] - sz / 2.0, sz))
+	for tex in by_tex:
+		for r in by_tex[tex]:
+			ci.draw_texture_rect(tex, r, false, GLYPH_TINT)
 
 
 func _draw_cities(ci: CanvasItem) -> void:
@@ -947,10 +1048,14 @@ func _draw_cities(ci: CanvasItem) -> void:
 		return
 	var show_villages := zoom >= CITY_VILLAGE_ZOOM
 	var show_harbors := zoom >= CITY_HARBOR_ZOOM
+	# grouped by texture (shadows, then each sprite kind): a texture switch ends a GPU batch, and drawing
+	# shadow, sprite, shadow, sprite cost two draw calls per settlement (~900 per frame zoomed in)
+	var shadows: Array = []
+	var by_tex := {harbor: [], village: [], town: [], city: []}
 	for p in game.provinces:
 		if show_harbors and harbor != null and p.buildings.get("harbor", 0) > 0:
 			var hs: Vector2 = harbor.get_size() * 0.5
-			ci.draw_texture_rect(harbor, Rect2(p.center + Vector2(-hs.x - 14.0, 8.0), hs), false, CITY_TINT)
+			by_tex[harbor].append(Rect2(p.center + Vector2(-hs.x - 14.0, 8.0), hs))
 		var tex: Texture2D = null
 		if p.urban:
 			tex = city if p.dev >= CITY_BIG_DEV or p.buildings.get("fortress", 0) > 0 else town
@@ -960,9 +1065,24 @@ func _draw_cities(ci: CanvasItem) -> void:
 			continue
 		var sz: Vector2 = tex.get_size() * 0.5
 		var pos: Vector2 = p.center + Vector2(-sz.x / 2.0, 6.0)
-		ci.draw_rect(Rect2(pos + Vector2(1, sz.y - 1), Vector2(sz.x, 2)), Color(0, 0, 0, 0.18))
-		ci.draw_texture_rect(tex, Rect2(pos, sz), false, CITY_TINT)
-	_draw_landmarks(ci)
+		shadows.append(Rect2(pos + Vector2(1, sz.y - 1), Vector2(sz.x, 2)))
+		by_tex[tex].append(Rect2(pos, sz))
+	var lm := _landmark_marks()
+	for r in shadows:
+		ci.draw_rect(r, Color(0, 0, 0, 0.18))
+	for r in lm[0]:
+		ci.draw_rect(r, Color(0, 0, 0, 0.35))
+	for tex in by_tex:
+		if tex != null:
+			for r in by_tex[tex]:
+				ci.draw_texture_rect(tex, r, false, CITY_TINT)
+	for tex in lm[1]:
+		for r in lm[1][tex]:
+			ci.draw_texture_rect(tex, r, false)
+	for r in lm[2]:
+		ci.draw_rect(r.grow(0.4), LM_PIP_EDGE)
+	for r in lm[2]:
+		ci.draw_rect(r, LM_PIP)
 
 
 ## Historical landmarks (scripts/core/landmarks.gd): the highest built one of a province as a small
@@ -971,7 +1091,11 @@ const LM_PIP := Color(0.973, 0.871, 0.494)
 const LM_PIP_EDGE := Color(0.106, 0.086, 0.133, 0.85)
 
 
-func _draw_landmarks(ci: CanvasItem) -> void:
+## [shadow rects, texture -> sprite rects, pip rects] of the landmarks, drawn by _draw_cities in batches.
+func _landmark_marks() -> Array:
+	var shadows: Array = []
+	var by_tex := {}
+	var pips: Array = []
 	for pid in game.lm_at:
 		var id: String = game.Landmarks.shown(game, pid)
 		if id == "":
@@ -982,14 +1106,15 @@ func _draw_landmarks(ci: CanvasItem) -> void:
 		var p = game.provinces[pid]
 		var sz: Vector2 = tex.get_size() * 0.625  # 12 grid px drawn as 15 map px, about a town
 		var pos: Vector2 = p.center + Vector2(6.0, 12.0 - sz.y)  # right of the settlement, same baseline
-		ci.draw_rect(Rect2(pos + Vector2(1, sz.y - 1), Vector2(sz.x, 2)), Color(0, 0, 0, 0.35))
-		ci.draw_texture_rect(tex, Rect2(pos, sz), false)
+		shadows.append(Rect2(pos + Vector2(1, sz.y - 1), Vector2(sz.x, 2)))
+		if not by_tex.has(tex):
+			by_tex[tex] = []
+		by_tex[tex].append(Rect2(pos, sz))
 		var lvl: int = game.Landmarks.level(game, id)
 		var x0: float = pos.x + sz.x * 0.5 - (lvl * 2.5 - 0.5) * 0.5
 		for i in lvl:
-			var r := Rect2(Vector2(x0 + i * 2.5, pos.y + sz.y + 0.8), Vector2(2, 2))
-			ci.draw_rect(r.grow(0.4), LM_PIP_EDGE)
-			ci.draw_rect(r, LM_PIP)
+			pips.append(Rect2(Vector2(x0 + i * 2.5, pos.y + sz.y + 0.8), Vector2(2, 2)))
+	return [shadows, by_tex, pips]
 
 
 ## Province badges: a small dark plaque beside the province centre with its terrain (tools/art/terrain_glyphs.py,
@@ -1376,6 +1501,29 @@ func _draw_tip_box(lines: Array) -> void:
 func _draw_borders(ci: CanvasItem) -> void:
 	if edge_l.is_empty():
 		return
+	var key = ci.sig[1] if ci.sig != null else null
+	if key == null or key != _border_key:
+		_border_segs = _border_segments()
+		_border_key = key
+	var thin: PackedVector2Array = _border_segs[0]
+	var coast: PackedVector2Array = _border_segs[1]
+	var nation: PackedVector2Array = _border_segs[2]
+	var realm: PackedVector2Array = _border_segs[3]
+	var front: PackedVector2Array = _border_segs[4]
+	if zoom >= 0.6 and not thin.is_empty():  # one screen pixel: a hairline (-1) is the same, at half the vertices
+		ci.draw_multiline(thin, PROV_BORDER, -1.0)
+	if not coast.is_empty():
+		ci.draw_multiline(coast, COAST, 1.5 / zoom)
+	var nw := 2.0 if zoom < 1.3 else 3.0  # whole screen pixels: crisp pixel-art strokes
+	if not nation.is_empty():
+		ci.draw_multiline(nation, NATION_BORDER, nw / zoom)
+	if not realm.is_empty():
+		ci.draw_multiline(realm, Color(SELECT, 0.85), (nw * 0.6) / zoom)
+	if not front.is_empty():
+		ci.draw_multiline(front, Color("ff6a4a"), (nw * 0.75) / zoom)
+
+
+func _border_segments() -> Array:
 	var thin := PackedVector2Array()
 	var coast := PackedVector2Array()
 	var nation := PackedVector2Array()
@@ -1403,17 +1551,7 @@ func _draw_borders(ci: CanvasItem) -> void:
 		else:
 			thin.append(a)
 			thin.append(b)
-	if zoom >= 0.6 and not thin.is_empty():
-		ci.draw_multiline(thin, PROV_BORDER, 1.0 / zoom)
-	if not coast.is_empty():
-		ci.draw_multiline(coast, COAST, 1.5 / zoom)
-	var nw := 2.0 if zoom < 1.3 else 3.0  # whole screen pixels: crisp pixel-art strokes
-	if not nation.is_empty():
-		ci.draw_multiline(nation, NATION_BORDER, nw / zoom)
-	if not realm.is_empty():
-		ci.draw_multiline(realm, Color(SELECT, 0.85), (nw * 0.6) / zoom)
-	if not front.is_empty():
-		ci.draw_multiline(front, Color("ff6a4a"), (nw * 0.75) / zoom)
+	return [thin, coast, nation, realm, front]
 
 
 func province_color(p) -> Color:
@@ -1898,8 +2036,11 @@ func _process(delta: float) -> void:
 		var fr := int(_now() / SEA_DECO_FRAME_S)
 		if fr != _sea_deco_frame:
 			_sea_deco_frame = fr
-			_sea_deco_layer.sig = _layer_sig(_sea_deco_layer)
+			_sea_deco_layer.sig = [_sea_deco_layer.sig[0] if _sea_deco_layer.sig != null else _wz, _layer_content(_sea_deco_layer)]
 			_sea_deco_layer.queue_redraw()
+	# the zoom has rested: the world layer catches up with it (crisp line widths, level of detail)
+	if _wz != zoom and _now() - _zoom_moved_at >= ZOOM_SETTLE_S:
+		_rebake_zoom()
 	# long press: hold still on a province to open its info (even while an army is selected)
 	var holding: bool = (_touches.size() == 1 or _mouse_down) and not _moved and not _long_fired
 	if holding and _now() - _press_time >= LONG_PRESS_S:
