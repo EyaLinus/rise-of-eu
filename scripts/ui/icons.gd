@@ -44,6 +44,8 @@ static func flag_key(tag: String) -> String:
 
 static func flag(tag: String) -> Texture2D:
 	var key := flag_key(tag)
+	if key.begins_with("gen:"):
+		return gen_flag(key)
 	if key.begins_with("col:") or key.begins_with("app:"):
 		var d := derived_flag(key)
 		if d != null:
@@ -90,6 +92,56 @@ static func derived_flag(key: String) -> Texture2D:
 	var tex := ImageTexture.create_from_image(img)
 	_cache[key] = tex
 	return tex
+
+
+## Flag of a released principality ("gen:<field hex>:<second hex>:<pattern 0-7>", Subjects.release_flag), drawn on
+## the 24x16 grid of the hand-made flags (exported x2) with the same ink frame, light top-left and dark bottom-right.
+static func gen_flag(key: String) -> Texture2D:
+	if _cache.has(key):
+		return _cache[key]
+	var parts := key.split(":")
+	var a := Color(parts[1]) if parts.size() > 1 else Color(0.5, 0.5, 0.45)
+	var b := Color(parts[2]) if parts.size() > 2 else Color(0.93, 0.9, 0.8)
+	var pat := int(parts[3]) if parts.size() > 3 else 0
+	var grid := Image.create(24, 16, false, Image.FORMAT_RGBA8)
+	for y in 16:
+		for x in 24:
+			grid.set_pixel(x, y, a if _gen_field(pat, x, y) else b)
+	var ink := Color(0.07, 0.06, 0.06)
+	for y in 16:
+		for x in 24:
+			if x == 0 or y == 0 or x == 23 or y == 15:
+				grid.set_pixel(x, y, ink)
+			elif x == 1 or y == 1:
+				grid.set_pixel(x, y, grid.get_pixel(x, y).lightened(0.25))
+			elif x == 22 or y == 14:
+				grid.set_pixel(x, y, grid.get_pixel(x, y).darkened(0.3))
+	grid.resize(48, 32, Image.INTERPOLATE_NEAREST)
+	var tex := ImageTexture.create_from_image(grid)
+	_cache[key] = tex
+	return tex
+
+
+## true = field colour, false = second colour; x 0..23, y 0..15 (the frame is painted over afterwards).
+static func _gen_field(pat: int, x: int, y: int) -> bool:
+	match pat:
+		0:  # per pale
+			return x < 12
+		1:  # per fess
+			return y < 8
+		2:  # nordic cross
+			return not (x in [7, 8, 9] or y in [7, 8])
+		3:  # bend
+			return x * 2 > y * 3
+		4:  # disc in the middle
+			return Vector2(x - 11.5, (y - 7.5) * 1.1).length() > 4.2
+		5:  # tricolour pale
+			return x < 8 or x >= 16
+		6:  # bordure
+			return x >= 4 and x < 20 and y >= 4 and y < 12
+		7:  # chief
+			return y >= 6
+	return true
 
 
 ## Most common opaque colour of a flag image.

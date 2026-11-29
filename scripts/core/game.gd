@@ -231,7 +231,6 @@ var armies: Array = []
 var voyages: Array = []  # armies at sea (Naval.transport): {"army", "from", "to", "left", "total"}
 var wars: Array = []
 var battles: Array = []  # running Warfare.Battle
-var over_supply := {}  # Warfare.attrition: camps over their supply limit this month (pid * 2 + side)
 var straits := {}  # sea crossings, Warfare.strait_key -> true
 var seas: Array = []  # Naval: {"id", "name", "center", "provinces"}
 var sea_by_id := {}
@@ -310,7 +309,8 @@ var found := {}  # first discovery month: "s:<sea>" or "<pid>" -> month (knowled
 var atlantic_tags: Array = []  # realms that may explore and colonize
 var nation_data_native := {}  # tags of the native realms (nations.json "native")
 var colonial_drive := {}  # AI colonial ambition per tag (nations.json "colonial", default balance ai_colonial_drive)
-var subject_pool := {}  # Subjects: "colony"/"appanage" -> dormant pool tags (nations.json "dormant")
+var subject_pool := {}  # Subjects: "colony"/"appanage"/"release" -> dormant pool tags (nations.json "dormant")
+var start_owner := {}  # pid -> owner in 1444 (Subjects.setup, from the map data; not saved)
 var urban_start: Array = []  # [rural, urban] province counts at the start (demand baseline, Urban)
 var market_cache := {}
 var market_tags := {}  # tag -> markets with its trade power (built with market_cache)
@@ -1580,7 +1580,6 @@ func _armies_tick() -> void:
 	for p in provinces:
 		_siege(p, by_pid.get(p.id, []))
 	_merge_ai_stacks()
-	Warfare.attrition(self)
 	for a in armies:
 		if Warfare.in_battle(self, a):
 			continue
@@ -1588,8 +1587,8 @@ func _armies_tick() -> void:
 		_recover_power(a)
 
 
-## AI realms never keep several stacks in one province: they join into one army (as long as the land
-## can feed it), so the map shows one counter instead of a pile of single regiments.
+## AI realms never keep several stacks in one province: they join into one army, so the map shows
+## one counter instead of a pile of single regiments.
 func _merge_ai_stacks() -> void:
 	var seen := {}  # "tag:pid" -> first army there
 	var again := {}
@@ -1603,8 +1602,7 @@ func _merge_ai_stacks() -> void:
 			seen[key] = a
 	for key in again:
 		var a: Army = again[key]
-		if not is_at_war(a.owner) or Warfare.home_land(self, a.pid, a.owner) or Warfare.supply_load(self, a.pid, a.owner) <= Warfare.supply_limit(self, a.pid, a.owner):
-			merge_armies(a.owner, a.pid)
+		merge_armies(a.owner, a.pid)
 
 
 func _side_power(arms: Array, pid: int) -> float:
@@ -1762,8 +1760,6 @@ func _reinforce(a: Army) -> void:
 	if p.controller != a.owner and not is_allied(a.owner, p.controller):
 		return
 	var n: Nation = nations[a.owner]
-	if is_at_war(a.owner) and Warfare.over_supply(self, a) and not Warfare.home_land(self, a.pid, a.owner):
-		return  # the land cannot feed more men
 	var amt: float = minf(a.full - a.regs, minf(a.full * float(bal.reinforce_rate), n.manpower))
 	if amt <= 0.0 or n.gold < 0.0:
 		return
