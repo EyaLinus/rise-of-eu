@@ -10,8 +10,11 @@ extends RefCounted
 ##   "appanage"  Apanage (French style): land handed to a cadet branch of the ruling house. Loyal, pays good
 ##               tribute, takes no diplomatic slot, lowers the realm's administrative burden and returns to the
 ##               crown cheaply after a few years.
-## Colonial nations and appanages are pool nations (data/nations.json "dormant": "colony" / "appanage"): dead
-## from the start and brought to life with a name, colour and land when needed. Their flag is the overlord's.
+## Colonial nations, appanages and released principalities are pool nations (data/nations.json "dormant":
+## "colony" / "appanage" / "release"): dead from the start and brought to life with a name, colour and land when
+## needed. Colonies and appanages fly a flag derived from the overlord's, released principalities a generated one.
+## Dominions and appanages are historical (Linus 2026-11-29): only England / Great Britain gets dominions, only
+## France appanages. Any other province can be released as a plain vassal (release_province).
 
 const TYPES := {
 	"": {"name": "Vasall", "icon": "⛓️"},
@@ -36,12 +39,25 @@ const CN_NAMES := {
 	"HAB": {"america": ["Neu-Österreich"]},
 	"TUR": {"africa": ["Osmanisch-Ostafrika"]},
 }
-const APPANAGE_DRIVE := {"FRA": 1.0}  # AI realms that like to endow cadet branches (EU5 France)
-const DOMINION_HOMES := {"ENG": true, "SCO": true}  # cheaper dominions (the British way)
+const APPANAGE_DRIVE := {"FRA": 1.0}  # AI realms that endow cadet branches (EU5 France)
+const POOL_KINDS := ["colony", "appanage", "release"]
+
+
+## Dominions are British, appanages French: no other crown gets these subject types.
+static func allows(g, lord: String, kind_: String) -> bool:
+	match kind_:
+		"dominion":
+			return lord == "ENG" or (g.nations.has(lord) and g.nations[lord].formed == "GBR")
+		"appanage":
+			return lord == "FRA"
+	return true
 
 
 static func setup(g, data: Dictionary) -> void:
-	g.subject_pool = {"colony": [], "appanage": []}
+	g.subject_pool = {"colony": [], "appanage": [], "release": []}
+	g.start_owner = {}
+	for pd in data.map.provinces:
+		g.start_owner[int(pd.id)] = str(pd.owner)
 	for tag in data.nations:
 		var kind: String = str(data.nations[tag].get("dormant", ""))
 		if kind == "":
@@ -61,7 +77,17 @@ static func setup(g, data: Dictionary) -> void:
 
 
 static func is_pool(g, tag: String) -> bool:
-	return g.subject_pool.get("colony", []).has(tag) or g.subject_pool.get("appanage", []).has(tag)
+	for k in POOL_KINDS:
+		if g.subject_pool.get(k, []).has(tag):
+			return true
+	return false
+
+
+static func pool_kind(g, tag: String) -> String:
+	for k in POOL_KINDS:
+		if g.subject_pool.get(k, []).has(tag):
+			return k
+	return ""
 
 
 static func kind(g, tag: String) -> String:
@@ -183,7 +209,8 @@ static func _free_pool_tag(g, kind_: String) -> String:
 
 
 ## Brings a pool nation to life as a subject of `lord` with the given land.
-static func _activate(g, t: String, lord: String, pids: Array, kind_: String, nm: String, col: Color) -> void:
+## `historical`: a real realm that comes back (keeps its name, colour, flag, ideas and faith of its land).
+static func _activate(g, t: String, lord: String, pids: Array, kind_: String, nm: String, col: Color, historical := false) -> void:
 	var n = g.nations[t]
 	var l = g.nations[lord]
 	for o in g.nations.values():
@@ -192,10 +219,11 @@ static func _activate(g, t: String, lord: String, pids: Array, kind_: String, nm
 		o.coalition.erase(t)
 		o.access.erase(t)
 		o.guarantees.erase(t)
-	n.name = nm
-	n.color = col
+	if not historical:
+		n.name = nm
+		n.color = col
+		n.sub_name = nm
 	n.subject = kind_
-	n.sub_name = nm
 	n.relations = {}
 	n.allies = []
 	n.truces = {}
@@ -222,10 +250,11 @@ static func _activate(g, t: String, lord: String, pids: Array, kind_: String, nm
 	n.we = 0.0
 	n.prestige = 0.0
 	n.power_proj = 0.0
-	n.mods = {"income": 0.0, "combat": 0.0, "manpower": 0.0, "adm": 0.0, "dip": 0.0, "mil": 0.0, "ae_decay": 0.0}
+	if not historical:
+		n.mods = {"income": 0.0, "combat": 0.0, "manpower": 0.0, "adm": 0.0, "dip": 0.0, "mil": 0.0, "ae_decay": 0.0}
+		n.ruler_names = l.ruler_names.duplicate()
 	n.bonus = {}
-	n.religion = l.religion
-	n.ruler_names = l.ruler_names.duplicate()
+	n.religion = g.provinces[pids[0]].religion if historical else l.religion
 	n.name_counts = {}
 	n.tech = l.tech.duplicate()
 	n.techs = l.techs.duplicate()
@@ -256,7 +285,8 @@ static func _activate(g, t: String, lord: String, pids: Array, kind_: String, nm
 	n.overlord = lord
 	n.subject = kind_
 	n.vassal_since = g.month
-	n.flags["flag_of"] = lord  # pool nations fly their founder's flag, also after independence
+	if kind_ in ["colony", "appanage"]:
+		n.flags["flag_of"] = lord  # these pool nations fly their founder's flag, also after independence
 	g._new_ruler(n)
 	g.tree.refresh(n)
 	g.tree.forget_shares()
@@ -476,6 +506,8 @@ static func appanage_lands(g, lord: String, pid: int) -> Array:
 static func appanage_block_reason(g, lord: String, pid: int) -> String:
 	var n = g.nations[lord]
 	var p = g.provinces[pid]
+	if not allows(g, lord, "appanage"):
+		return "Apanagen vergibt nur die französische Krone."
 	if p.owner != lord:
 		return "Nicht deine Provinz."
 	if n.overlord != "":
@@ -518,13 +550,107 @@ static func create_appanage(g, lord: String, pid: int) -> String:
 	return ""
 
 
+# ---------------------------------------------------------------- releasing vassals
+
+## The realm that held `pid` in 1444, if it is gone now and can come back as a vassal of `lord`.
+static func historical_release(g, lord: String, pid: int) -> String:
+	var old: String = str(g.start_owner.get(pid, ""))
+	if old == "" or old == lord or old == "NAT" or not g.nations.has(old) or is_pool(g, old):
+		return ""
+	var o = g.nations[old]
+	if o.alive or not g.provinces_of(old).is_empty():
+		return ""
+	return old
+
+
+## What releasing `pid` would create: {"tag", "lands", "name", "historical"}. A gone historical realm comes back
+## with all of its 1444 land that `lord` holds (never the capital), otherwise a new principality of this one
+## province is founded from the pool.
+static func release_plan(g, lord: String, pid: int) -> Dictionary:
+	var old := historical_release(g, lord, pid)
+	if old != "":
+		var lands := [pid]
+		var cap: int = g.nations[lord].capital
+		for q in g.provinces_of(lord):
+			var p = g.provinces[q]
+			if q != pid and q != cap and p.controller == lord and str(g.start_owner.get(q, "")) == old:
+				lands.append(q)
+		return {"tag": old, "lands": lands, "name": g.nations[old].name, "historical": true}
+	return {"tag": _free_pool_tag(g, "release"), "lands": [pid], "name": release_name(g, pid), "historical": false}
+
+
+static func release_name(g, pid: int) -> String:
+	var nm: String = g.provinces[pid].name
+	for t in g.order:
+		if g.nations[t].alive and g.nations[t].name == nm:
+			return "Fürstentum " + nm
+	return nm
+
+
+## A colour for a new principality: its own hue, well away from the overlord's.
+static func release_colour(g, lord: String, pid: int) -> Color:
+	var lc: Color = g.nations[lord].color
+	var h := fposmod(float(pid) * 0.618034, 1.0)
+	var dh := absf(h - lc.h)
+	if minf(dh, 1.0 - dh) < 0.12:
+		h = fposmod(h + 0.3, 1.0)
+	return Color.from_hsv(h, 0.45 + 0.25 * fposmod(float(pid) * 0.37, 1.0), 0.55 + 0.25 * fposmod(float(pid) * 0.71, 1.0))
+
+
+## Generated flag of a new principality (Icons.gen_flag): "gen:<field>:<second colour>:<pattern>".
+static func release_flag(col: Color, pid: int) -> String:
+	var second := Color(0.93, 0.9, 0.8) if col.v < 0.75 else Color(0.22, 0.18, 0.16)
+	if pid % 3 == 0:
+		second = Color.from_hsv(fposmod(col.h + 0.5, 1.0), 0.55, 0.85)
+	return "gen:%s:%s:%d" % [col.to_html(false), second.to_html(false), pid % 8]
+
+
+static func release_block_reason(g, lord: String, pid: int) -> String:
+	var n = g.nations[lord]
+	var p = g.provinces[pid]
+	if p.owner != lord:
+		return "Nicht deine Provinz."
+	if n.overlord != "":
+		return "Als Untertan kannst du keine Vasallen freilassen."
+	if pid == n.capital:
+		return "Die Hauptstadt bleibt bei dir."
+	if p.controller != lord:
+		return "Die Provinz ist besetzt."
+	if g.is_at_war(lord):
+		return "Nicht während eines Krieges."
+	if g.provinces_of(lord).size() < 2:
+		return "Dein Reich hat nur diese Provinz."
+	if str(release_plan(g, lord, pid).tag) == "":
+		return "Kein freier Name mehr (zu viele neue Fürstentümer)."
+	return ""
+
+
+## Releases `pid` (and, for a historical realm, its other old land) as a vassal of `lord`. Returns "" or the reason.
+static func release_province(g, lord: String, pid: int) -> String:
+	var why := release_block_reason(g, lord, pid)
+	if why != "":
+		return why
+	var plan := release_plan(g, lord, pid)
+	var t: String = plan.tag
+	var l = g.nations[lord]
+	var lands: Array = plan.lands
+	var col: Color = g.nations[t].color if plan.historical else release_colour(g, lord, pid)
+	for q in lands:
+		g.provinces[q].core_months = 0  # the people are home again: no integration needed
+	_activate(g, t, lord, lands, "", plan.name, col, plan.historical)
+	if not plan.historical:
+		g.nations[t].flags["gen_flag"] = release_flag(col, pid)
+	g.add_rel(t, lord, float(g.bal.sub_release_rel))
+	l.prestige += float(g.bal.sub_release_prestige) * (2.0 if plan.historical else 1.0)
+	g.stats["released"] = int(g.stats.get("released", 0)) + 1
+	g.log_msg("⛓️ %s entlässt %s als Vasall (%d Provinz%s)." % [l.name, g.nations[t].name, lands.size(), "" if lands.size() == 1 else "en"], [lord, t])
+	return ""
+
+
 # ---------------------------------------------------------------- changing the kind of a subject
 
-static func convert_cost(g, lord: String, to: String) -> float:
-	var c := float(g.bal.sub_convert_dip)
-	if (to == "dominion" and DOMINION_HOMES.has(lord)) or (to == "appanage" and APPANAGE_DRIVE.has(lord)):
-		c *= 0.5
-	return c
+static func convert_cost(_g, _lord: String, _to: String) -> float:
+	return float(_g.bal.sub_convert_dip)
 
 
 static func convert_block_reason(g, lord: String, tag: String, to: String) -> String:
@@ -534,6 +660,8 @@ static func convert_block_reason(g, lord: String, tag: String, to: String) -> St
 	var cur := kind(g, tag)
 	if cur == to:
 		return "Ist schon %s." % TYPES[to].name
+	if not allows(g, lord, to):
+		return "Dominions gibt es nur für England / Großbritannien." if to == "dominion" else "Apanagen vergibt nur die französische Krone."
 	if g.is_at_war(lord):
 		return "Nicht während eines Krieges."
 	match to:
@@ -598,11 +726,12 @@ static func ai_yearly(g) -> void:
 		var n = g.nations[tag]
 		if not n.alive or tag == g.player or n.overlord != "" or g.is_at_war(tag):
 			continue
-		for v in g.vassals_of(tag):
-			if kind(g, v) in ["", "colony"] and convert_block_reason(g, tag, v, "dominion") == "" \
-					and g.rng.randf() < (float(g.bal.sub_ai_dominion_home) if DOMINION_HOMES.has(tag) else float(g.bal.sub_ai_dominion)):
-				convert_subject(g, tag, v, "dominion")
-		var drive: float = float(APPANAGE_DRIVE.get(tag, g.bal.sub_ai_appanage_drive))
+		if allows(g, tag, "dominion"):
+			for v in g.vassals_of(tag):
+				if kind(g, v) in ["", "colony"] and convert_block_reason(g, tag, v, "dominion") == "" \
+						and g.rng.randf() < float(g.bal.sub_ai_dominion_home):
+					convert_subject(g, tag, v, "dominion")
+		var drive: float = float(APPANAGE_DRIVE.get(tag, 0.0))
 		if drive <= 0.0 or g.rng.randf() > 0.1 * drive:
 			continue
 		if g.provinces_of(tag).size() < int(g.bal.sub_appanage_min_provinces) * 2:

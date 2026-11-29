@@ -644,14 +644,6 @@ func control_armies(g, tag: String) -> void:
 		else:
 			var at: int = e.target if e.target >= 0 else e.pid
 			_friends[at] = _friends.get(at, 0.0) + e.regs
-	# an army far too big for the land it stands in splits, so the halves can besiege two places
-	for a in mine.duplicate():
-		if a.regs >= 8.0 and not g.Warfare.in_battle(g, a) and g.Warfare.over_supply(g, a) \
-				and a.regs > 1.3 * g.Warfare.supply_limit(g, a.pid, tag):
-			var b = g.split_army(a)
-			if b != null:
-				b.general = 0
-				mine.append(b)
 	for a in mine:
 		_command(g, a, enemies, enemy_power)
 
@@ -717,10 +709,6 @@ func _command(g, a, enemies: Array, enemy_power: Dictionary) -> void:
 				s += 15.0
 			if g.nations[p.owner].capital == cur:
 				s += 10.0
-			# a siege camp the land cannot feed: prefer another target
-			var others: float = _friends.get(cur, 0.0) - (a.regs if (a.target if a.target >= 0 else a.pid) == cur else 0.0)
-			if others + a.regs > g.Warfare.supply_limit(g, cur, tag):
-				s -= float(g.bal.ai_supply_penalty)
 		if cur == a.target:
 			cur_score = s
 		if s > best_score:
