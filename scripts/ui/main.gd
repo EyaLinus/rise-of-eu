@@ -20,6 +20,7 @@ const Warfare = preload("res://scripts/core/warfare.gd")
 const Naval = preload("res://scripts/core/naval.gd")
 const FirstSteps = preload("res://scripts/core/first_steps.gd")
 const GovScreen = preload("res://scripts/ui/gov_screen.gd")
+const CouncilScreen = preload("res://scripts/ui/council_screen.gd")
 const DebugScreen = preload("res://scripts/ui/debug_screen.gd")
 const Ledger = preload("res://scripts/core/ledger.gd")
 const PixelEmoji = preload("res://scripts/ui/pixel_emoji.gd")
@@ -3009,7 +3010,16 @@ func _panel_province(pid: int) -> void:
 					(("Baut die Provinz in %d Monaten zur Stadt aus (je mehr Entwicklung, desto schneller): mehr Steuern, Handel und ein Bauplatz, weniger Mannschaften, etwas Unruhe. Lohnt sich bei Stadtgütern und am Markt. Ab Entwicklung %d wird Land von selbst zur Stadt, 🤖 Autobau gründet Städte automatisch." % [Urb.change_months(game, true, p), int(game.bal.urban_auto_dev)]) if to_city
 					else ("Macht die Stadt in %d Monaten wieder zu Land: mehr Mannschaften und Ruhe, weniger Steuern und Handel." % int(game.bal.rural_months)))
 					+ (("\n❌ " + ub) if ub != "" else ""), ub != ""))
-		if pid != n.capital and p.core_months == 0 and game.provinces_of(me).size() >= int(game.bal.sub_appanage_min_provinces):
+		if pid != n.capital and game.provinces_of(me).size() >= 2:
+			var rr: String = Subjects.release_block_reason(game, me, pid)
+			var plan: Dictionary = Subjects.release_plan(game, me, pid)
+			var lands: Array = plan.get("lands", [pid])
+			acts.append(_btn("⛓️ Als Vasall freilassen", func(): _act(Subjects.release_province(game, me, pid), "⛓️ %s ist jetzt dein Vasall" % str(plan.name)); map.refresh(),
+					("%s kehrt als dein Vasall zurück (das alte Reich von 1444) und bekommt %s." % [str(plan.name), ", ".join(lands.map(func(q): return game.provinces[q].name))] if plan.get("historical", false)
+					else "Gründet aus %s das neue Fürstentum %s mit eigener Farbe und Flagge." % [p.name, str(plan.name)])
+					+ " Du verlierst das Land, bekommst +%d Prestige und einen treuen Vasallen. %s%s" % [
+					int(float(game.bal.sub_release_prestige) * (2.0 if plan.get("historical", false) else 1.0)), _subject_help(""), ("\n❌ " + rr) if rr != "" else ""], rr != ""))
+		if Subjects.allows(game, me, "appanage") and pid != n.capital and p.core_months == 0 and game.provinces_of(me).size() >= int(game.bal.sub_appanage_min_provinces):
 			var apr: String = Subjects.appanage_block_reason(game, me, pid)
 			acts.append(_btn("🏰 Apanage %d⭐" % int(game.bal.sub_appanage_prestige), func(): _act(Subjects.create_appanage(game, me, pid), "🏰 Eine Nebenlinie deines Hauses herrscht nun in %s" % p.name); map.refresh(),
 					"Gibt %s und bis zu %d Nachbarprovinzen (%s) an eine Nebenlinie deines Hauses. +%d Stabilität. %s%s" % [
@@ -3047,6 +3057,7 @@ func _province_army(p) -> void:
 	var me: String = game.player
 	var pid: int = p.id
 	var n = game.nations[me]
+	side_box.add_child(CouncilScreen.strip(self, game, n, ["army", "war"]))
 	var Un = game.Units
 	var tm: Dictionary = Un.template_mix(game, me, n.recruit_tmpl)
 	var c := int(game.regiment_cost(me) * Un.cost_mult(game, me, tm))
@@ -3067,11 +3078,6 @@ func _province_army(p) -> void:
 	_province_armies(pid)
 
 
-func _supply_tip() -> String:
-	return "So viele Regimenter ernährt die Provinz (mehr Entwicklung und Straßen = mehr; im eigenen und verbündeten Land das %.1f-fache). Im eigenen Land hungert nie jemand: dein Reich versorgt die Truppen dort immer, auch im Krieg. In fremdem Land verliert jede Armee über dem Limit im Monat bis zu %d %% des Überschusses und bekommt keinen Nachschub, in verbündetem Land im Krieg nur halb so viel. Große Heere im Feindesland also aufteilen und getrennt marschieren lassen." % [
-			float(game.bal.supply_home_mult), int(float(game.bal.supply_attrition) * 100)]
-
-
 func _command_tip(a) -> String:
 	return "So viele Regimenter führt die Armee ohne Abzug: ohne General %d, ein General auf Stufe 1/2/3 %d/%d/%d (Boni durch Technologie und Kriegsakademie: %+d %%). Jedes Regiment darüber kämpft nur mit %d %% Kraft. Mehr Kommando: General befördern (Militär-Macht) oder die Armee teilen." % [
 			int(game.bal.general_command[0]), int(game.bal.general_command[1]), int(game.bal.general_command[2]), int(game.bal.general_command[3]),
@@ -3083,12 +3089,6 @@ func _province_armies(pid: int) -> void:
 	if not game.armies_of(me).is_empty():
 		side_box.add_child(_btn("🏁 Alle meine Armeen hierher", _all_armies_to.bind(pid), "Schickt jede eigene Armee in diese Provinz (danach manuell)."))
 	var here: Array = game.armies_in(pid)
-	var load: float = Warfare.supply_load(game, pid, me)
-	var lim: float = Warfare.supply_limit(game, pid, me)
-	var sl := _lbl("🌾 Versorgung %d / %d Reg." % [int(round(load)), int(lim)], 16, Color(1.0, 0.45, 0.35) if load > lim else Color(0.75, 0.8, 0.85))
-	sl.tooltip_text = _supply_tip()
-	sl.mouse_filter = Control.MOUSE_FILTER_STOP
-	side_box.add_child(sl)
 	if not map.sees(pid):
 		here = here.filter(func(a): return a.owner == me)
 		side_box.add_child(_lbl("🌫 Nebel des Krieges: fremde Truppen hier sind nicht zu sehen.", 14, Color(0.7, 0.72, 0.78)))
@@ -3102,6 +3102,7 @@ func _province_armies(pid: int) -> void:
 func _province_buildings(p) -> void:
 	var me: String = game.player
 	var Eco = game.Economy
+	side_box.add_child(CouncilScreen.strip(self, game, game.nations[me], ["construction", "coin"]))
 	var head := "🏗️ Gebäude: %d / %d Plätze" % [p.buildings.size(), Eco.slots(game, p)]
 	if not p.constructing.is_empty():
 		var cd: Dictionary = game.buildings_def[p.constructing.id]
@@ -3175,6 +3176,7 @@ func _economy_overview() -> void:
 	var me: String = game.player
 	var n = game.nations[me]
 	var Eco = game.Economy
+	side_box.add_child(CouncilScreen.strip(self, game, n, ["construction", "coin"]))
 	var trib: float = game.tribute_income(me)
 	var intr: float = Eco.interest(game, n)
 	var budget: float = game.govt.budget_cost(game, n)
@@ -3244,9 +3246,7 @@ func _economy_overview() -> void:
 	var arow := HBoxContainer.new()
 	arow.add_theme_constant_override("separation", 6)
 	var ab := _btn("🤖 Autobau: " + ("AN" if n.autobuild else "AUS"), func():
-		n.autobuild = not n.autobuild
-		if n.autobuild:
-			Eco.autobuild(game, n)
+		game.Council.set_autobuild(game, n, not n.autobuild)
 		_refresh(), "Baut automatisch das lohnendste Gebäude, solange die Kasse danach nicht unter die Mindestkasse fällt.")
 	ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	arow.add_child(ab)
@@ -3254,7 +3254,7 @@ func _economy_overview() -> void:
 		for step in [-50, 50]:
 			var st: int = step
 			arow.add_child(_btn("−" if st < 0 else "+", func():
-				n.autobuild_reserve = clampf(n.autobuild_reserve + st, 0.0, 5000.0)
+				game.Council.set_reserve(n, n.autobuild_reserve + st)
 				_refresh(), "Mindestkasse um %d ändern: Autobau gibt nur Gold darüber aus." % absi(st)))
 		var rl := _lbl("Rest ≥ %d💰" % int(n.autobuild_reserve), 15)
 		rl.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -3276,6 +3276,7 @@ func _economy_trade() -> void:
 	var me: String = game.player
 	var n = game.nations[me]
 	var Eco = game.Economy
+	side_box.add_child(CouncilScreen.strip(self, game, n, ["trade"]))
 	side_box.add_child(_lbl("🏬 Handel · Händler %d / %d" % [n.merchants.size(), Eco.merchant_count(game, n)], 22))
 	side_box.add_child(_btn("🤖 Händler automatisch: " + ("AN" if n.merchant_auto else "AUS"), func():
 		n.merchant_auto = not n.merchant_auto
@@ -3451,6 +3452,8 @@ func _panel_army(id: int) -> void:
 		_close_panel()
 		return
 	side_title.text = "🛡️ Armee von " + game.nations[a.owner].name
+	if a.owner == game.player:
+		side_box.add_child(CouncilScreen.strip(self, game, game.nations[a.owner], ["war", "army"]))
 	var pm: float = game.power_max(a.owner)
 	var chips := [
 		_chip("🛡️ %.1f / %.1f Reg." % [a.regs, a.full], "Stärke: aktuelle / volle Regimenter."),
@@ -3464,9 +3467,6 @@ func _panel_army(id: int) -> void:
 		_chip("👥 Kommando %d / %d" % [int(round(a.regs)), int(game.command_limit(a))], _command_tip(a),
 				"bad" if a.regs > game.command_limit(a) + 0.01 else ""),
 	]
-	var s_load: float = Warfare.supply_load(game, a.pid, a.owner)
-	var s_lim: float = Warfare.supply_limit(game, a.pid, a.owner)
-	chips.append(_chip("🌾 Versorgung %d / %d" % [int(round(s_load)), int(s_lim)], _supply_tip(), "bad" if s_load > s_lim else ""))
 	chips.append(_unit_chip(a))
 	var fight = Warfare.battle_of(game, a)
 	if fight != null:
@@ -3978,8 +3978,13 @@ func _sync_flags() -> void:
 	for t in game.order:
 		if game.nations[t].formed != "":
 			a[t] = game.nations[t].formed
-	# colonial nations and appanages (pool nations) fly the flag of the realm that founded them
+	# colonial nations and appanages (pool nations) fly the flag of the realm that founded them,
+	# released principalities a generated one (Subjects.release_flag)
 	for t in game.order:
+		var gen: String = str(game.nations[t].flags.get("gen_flag", ""))
+		if gen != "" and game.nations[t].alive:
+			a[t] = gen
+			continue
 		var lord: String = str(game.nations[t].flags.get("flag_of", ""))
 		if lord != "" and game.nations[t].alive and game.nations.has(lord):
 			a[t] = ("app:" if Subjects.is_pool(game, t) and game.subject_pool.appanage.has(t) else "col:") + str(a.get(lord, lord)).trim_prefix("col:").trim_prefix("app:")
@@ -4123,6 +4128,7 @@ func _panel_modifiers() -> void:
 func _panel_diplomacy() -> void:
 	var me: String = game.player
 	side_title.text = "🤝 Diplomatie"
+	side_box.add_child(CouncilScreen.strip(self, game, game.nations[me], ["diplo"]))
 	side_box.add_child(_row([_btn("🏆 Rangliste", _open_panel.bind("ranking")), _btn("👑 Reich", _open_panel.bind("hre"))]))
 	var used: int = game.diplo_used(me)
 	var dcap: int = game.diplo_cap(me)
@@ -4185,11 +4191,11 @@ func _subject_help(kind: String) -> String:
 			return "Entsteht von selbst aus mindestens %d zusammenhängenden Überseeprovinzen. Besiedelt selbst weiter, zahlt %d %% Kolonialzoll und bringt dir +%d %% Handel. Belegt keinen diplomatischen Platz, kann nicht annektiert werden und strebt mit den Jahrzehnten nach Unabhängigkeit." % [
 					int(b.sub_colony_min), int(float(b.sub_colony_tribute) * 100), int(float(b.sub_colony_lord_trade) * 100)]
 		"dominion":
-			return "Selbstverwaltete Kolonie oder Übersee-Vasall ab %d Entwicklung: zahlt nur %d %% Tribut, ist sehr treu, hat selbst +%d %% Einkommen und Mannschaften und gibt dir +%d %% Mannschaften. Belegt einen diplomatischen Platz, kann nicht annektiert werden. England zahlt die Hälfte." % [
+			return "Selbstverwaltete Kolonie oder Übersee-Vasall ab %d Entwicklung: zahlt nur %d %% Tribut, ist sehr treu, hat selbst +%d %% Einkommen und Mannschaften und gibt dir +%d %% Mannschaften. Belegt einen diplomatischen Platz, kann nicht annektiert werden. Nur für England / Großbritannien." % [
 					int(b.sub_dominion_min_dev), int(float(b.sub_dominion_tribute) * 100), int(float(b.sub_dominion_income) * 100), int(float(b.sub_dominion_lord_manpower) * 100)]
 		"appanage":
-			return "Land für eine Nebenlinie deines Hauses: zahlt %d %% Tribut, ist treu, senkt die Unruhe in deinem Reich und belegt keinen diplomatischen Platz. Kehrt nach %d Jahren zum halben Preis an die Krone zurück. Höchstens %d Apanagen (Frankreich %d)." % [
-					int(float(b.sub_appanage_tribute) * 100), int(b.sub_appanage_annex_years), int(b.sub_appanage_max), int(b.sub_appanage_max) + 2]
+			return "Land für eine Nebenlinie deines Hauses: zahlt %d %% Tribut, ist treu, senkt die Unruhe in deinem Reich und belegt keinen diplomatischen Platz. Kehrt nach %d Jahren zum halben Preis an die Krone zurück. Höchstens %d Apanagen. Nur für Frankreich." % [
+					int(float(b.sub_appanage_tribute) * 100), int(b.sub_appanage_annex_years), int(b.sub_appanage_max) + 2]
 	return "Zahlt %d %% Tribut, kämpft in deinen Kriegen, belegt einen diplomatischen Platz und kann nach %d Jahren annektiert werden." % [int(float(b.vassal_tribute) * 100), int(b.vassal_annex_years)]
 
 
@@ -4290,7 +4296,7 @@ func _panel_other(tag: String) -> void:
 			acts.append(_btn("📜 Annektieren %d🕊️ %d📜" % [int(game.annex_cost(tag)), int(game.annex_adm_cost(tag))], func(): _act(game.annex_vassal(me, tag), "📜 %s annektiert!" % o.name),
 					("Möglich ab %s. " % game.date_string(game.month + left) if left > 0 else "") + _subject_text(tag), left > 0))
 		for to in ["dominion", "appanage"]:
-			if Subjects.kind(game, tag) == to or (to == "appanage" and Subjects.kind(game, tag) != ""):
+			if Subjects.kind(game, tag) == to or (to == "appanage" and Subjects.kind(game, tag) != "") or not Subjects.allows(game, me, to):
 				continue
 			var cr: String = Subjects.convert_block_reason(game, me, tag, to)
 			var tt: Dictionary = Subjects.TYPES[to]
@@ -4378,6 +4384,7 @@ func _panel_navy() -> void:
 	if lim <= 0.0:
 		side_box.add_child(_lbl("Dein Reich hat keine Küste: keine Flotte möglich.", 16))
 		return
+	side_box.add_child(CouncilScreen.strip(self, game, n, ["navy"]))
 	side_box.add_child(_lbl("Schiffe beherrschen im Krieg die Meere an deinen Küsten. Mit %.1f-facher Überzahl sperrst du dem Feind die Überfahrten und blockierst seine Küsten (weniger Einkommen, schnellere Belagerungen)." % float(game.bal.sea_control_ratio), 15, Color(0.75, 0.8, 0.88)))
 	var where := []
 	var pres: Dictionary = Naval.presence(game, me)
@@ -4563,6 +4570,7 @@ func _panel_sea(sea: String) -> void:
 func _panel_wars() -> void:
 	var me: String = game.player
 	side_title.text = "⚔️ Kriege"
+	side_box.add_child(CouncilScreen.strip(self, game, game.nations[me], ["war", "army"]))
 	var ws_list: Array = game.wars_of(me)
 	if ws_list.is_empty():
 		side_box.add_child(_lbl("Du bist im Frieden. 🕊️"))
@@ -5031,16 +5039,6 @@ func _advice() -> Array:
 	if not occupied.is_empty():
 		add.call("occupied", "🏳️ Vom Feind besetzt: %s%s" % [game.provinces[occupied[0]].name, (" (+%d weitere)" % (occupied.size() - 1)) if occupied.size() > 1 else ""],
 				"Besetzte Provinzen zahlen dir nichts und zählen für den Gegner beim Kriegsziel.", "Zurückerobern, indem du sie selbst belagerst.", "bad", "province", occupied[0])
-	# armies over the supply limit lose regiments every month at war (Warfare.attrition)
-	var starving := []
-	for a in game.armies_of(me):
-		if Warfare.over_supply(game, a) and not starving.has(a.pid) and not Warfare.home_land(game, a.pid, me):
-			starving.append(a.pid)
-	if not starving.is_empty():
-		var sp: int = starving[0]
-		add.call("supply", "🌾 Hunger im Feldlager: %s%s" % [game.provinces[sp].name, (" (+%d weitere)" % (starving.size() - 1)) if starving.size() > 1 else ""],
-				"Hier stehen mehr Regimenter, als das Land ernähren kann: %d / %d. Im Krieg schmilzt der Überschuss jeden Monat, und es gibt keinen Nachschub." % [int(round(Warfare.supply_load(game, sp, me))), int(Warfare.supply_limit(game, sp, me))],
-				"Armee teilen oder weiterziehen.", "bad", "province", sp)
 	if not n.coalition.is_empty():
 		add.call("coalition", "⚠️ Koalition gegen dich (%d)" % n.coalition.size(), "Mehrere Reiche haben sich wegen deiner aggressiven Expansion verbündet und können gemeinsam angreifen.",
 				"Aggressive Expansion senken: abwarten, 😠 Ruf verbessern im Nationsfenster, Diplomatie-Technologie.", "bad", "nation")

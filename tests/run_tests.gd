@@ -82,13 +82,13 @@ func _init() -> void:
 		"test_colonial_events", "test_colonial_exhaustion", "test_subjects",
 		"test_event_balance",
 		"test_more_goods_and_softer_costs",
-		"test_supply_and_ai_stacks",
+		"test_ai_stacks_no_supply", "test_release_vassals",
 		"test_landmarks", "test_daily_gain",
 		"test_world_playables",
 		"test_tribes",
 		"test_perf_caches",
 		"test_modifier_keys_known",
-		"test_old_save_tech_levels", "test_council", "test_council_traits", "test_start_alliance", "test_hardship_events", "test_elections", "test_ai_uses_government", "test_long_run_no_softlock", "test_emoji_coverage", "test_event_pictures", "test_ui_kit",
+		"test_old_save_tech_levels", "test_council", "test_autobuild_sync", "test_council_traits", "test_start_alliance", "test_hardship_events", "test_elections", "test_ai_uses_government", "test_long_run_no_softlock", "test_emoji_coverage", "test_event_pictures", "test_ui_kit",
 	]:
 		if not only.is_empty() and not only.has(t):
 			continue
@@ -4489,9 +4489,8 @@ func test_ledger() -> void:
 	check(L.fmt("income", 3.14159) == "3.1" and L.fmt("dev", 12.6) == "13", "ledger number format")
 
 
-func test_supply_and_ai_stacks() -> void:
+func test_ai_stacks_no_supply() -> void:
 	var g = new_game("FRA", 5)
-	var W = g.Warfare
 	var cap: int = g.nations.ENG.capital
 	for a in g.armies.duplicate():
 		if a.owner == "ENG":
@@ -4508,39 +4507,24 @@ func test_supply_and_ai_stacks() -> void:
 	g.spawn_army("FRA", fcap, 1.0)
 	g._armies_tick()
 	check(g.armies_of("FRA").size() == before + 1, "player armies are never merged for him")
-	# supply: home land feeds more than foreign land
-	check(W.supply_limit(g, cap, "ENG") > W.supply_limit(g, cap, "FRA"), "the holder gets a higher supply limit")
-	# at peace in the own land: no attrition however big the army
-	eng[0].regs = 500.0
-	eng[0].full = 500.0
-	g._armies_tick()
-	check(absf(eng[0].regs - 500.0) < 0.01, "no attrition at peace at home")
-	# abroad and over the limit: the surplus withers, and there are no reinforcements
-	var f = g.spawn_army("FRA", cap, 200.0)
-	f.full = 300.0
-	g.nations.FRA.manpower = 1000.0
-	g.nations.FRA.gold = 100000.0
-	W.attrition(g)
-	check(f.regs < 200.0 and f.regs > 150.0, "over the supply limit regiments are lost (%.1f)" % f.regs)
-	check(W.over_supply(g, f), "camp is flagged as over supply")
-	var r0: float = f.regs
-	g._reinforce(f)
-	check(f.regs == r0 or not g.is_at_war("FRA"), "no reinforcements over the limit in war")
-	var small = g.spawn_army("FRA", g.nations.FRA.capital, 3.0)
-	W.attrition(g)
-	check(absf(small.regs - 3.0) < 0.01, "an army within the limit loses nothing")
-	# own land at war: never any attrition, reinforcements keep coming
-	var home: int = g.nations.FRA.capital
+	# no supply limit any more (Linus 2026-11-29): a huge army abroad at war loses nothing and keeps reinforcing
 	g.nations.FRA.truces.erase("ENG")
 	g.nations.ENG.truces.erase("FRA")
 	g.declare_war("FRA", "ENG")
 	check(g.is_at_war("FRA"), "test war started")
-	var h = g.spawn_army("FRA", home, 400.0)
+	for a in g.armies.duplicate():
+		if a.owner == "ENG":
+			g.armies.erase(a)
+	var f = g.spawn_army("FRA", cap, 200.0)
+	f.full = 300.0
+	g.nations.FRA.manpower = 1000.0
+	g.nations.FRA.gold = 100000.0
+	g._armies_tick()
+	check(absf(f.regs - 200.0) < 0.01, "no attrition in enemy land at war (%.1f)" % f.regs)
+	var h = g.spawn_army("FRA", g.nations.FRA.capital, 400.0)
 	h.full = 500.0
-	W.attrition(g)
-	check(absf(h.regs - 400.0) < 0.01, "no attrition in the own land even at war (%.1f)" % h.regs)
-	g._reinforce(h)
-	check(h.regs > 400.0, "reinforcements in the own land even over the limit")
+	g._armies_tick()
+	check(h.regs > 400.0, "big armies at home keep reinforcing at war")
 
 
 
@@ -4721,6 +4705,82 @@ func test_subjects() -> void:
 		g.tick()
 	check(g.nations[ap].alive and g.provinces[pid].owner == ap, "appanage survives ticks")
 
+
+
+## Releasing provinces as vassals (Linus 2026-11-29): every province, a gone 1444 realm comes back with its old land,
+## otherwise a new principality with own colour and flag; dominions only for England, appanages only for France.
+func test_release_vassals() -> void:
+	var g = new_game("FRA", 5)
+	var S = g.Subjects
+	var f = g.nations.FRA
+	check(g.subject_pool.release.size() >= 16, "release pool loaded")
+	check(S.release_block_reason(g, "FRA", f.capital) != "", "the capital cannot be released")
+	# a province France held in 1444: a new principality of just that province
+	var pid := -1
+	for q in g.provinces_of("FRA"):
+		if q != f.capital and g.start_owner[q] == "FRA" and g.provinces[q].controller == "FRA":
+			pid = q
+			break
+	check(pid >= 0, "France has a home province to release")
+	if pid < 0:
+		return
+	var n_prov: int = g.provinces_of("FRA").size()
+	var pres: float = f.prestige
+	var plan: Dictionary = S.release_plan(g, "FRA", pid)
+	check(not plan.historical and plan.lands == [pid] and S.is_pool(g, plan.tag), "plan: new principality %s" % plan.name)
+	check(S.release_province(g, "FRA", pid) == "", "province released")
+	var t: String = g.provinces[pid].owner
+	var v = g.nations[t]
+	check(t == plan.tag and v.alive and v.overlord == "FRA" and v.subject == "" and v.capital == pid, "new vassal %s rules it" % v.name)
+	check(g.provinces_of("FRA").size() == n_prov - 1 and f.prestige > pres, "land lost, prestige won")
+	check(v.name == g.provinces[pid].name or v.name.begins_with("Fürstentum"), "named after its province (%s)" % v.name)
+	check(v.color != f.color and str(v.flags.get("gen_flag", "")).begins_with("gen:"), "own colour and flag")
+	var Ic = load("res://scripts/ui/icons.gd")
+	for k in 8:
+		var tex: Texture2D = Ic.gen_flag("gen:4a7fd0:eeeecc:%d" % k)
+		check(tex != null and tex.get_size() == Vector2(48, 32), "generated flag pattern %d" % k)
+	check(S.can_annex(g, t) and S.diplo_slots(g, t) == 1, "a plain vassal: annexable, takes a slot")
+	# save / load keeps the principality
+	var text := JSON.stringify(g.to_dict())
+	var g2 = new_game("FRA", 99)
+	g2.from_dict(JSON.parse_string(text))
+	check(g2.nations[t].name == v.name and g2.nations[t].overlord == "FRA" and g2.nations[t].flags.get("gen_flag", "") == v.flags.gen_flag, "released vassal survives a save")
+	# a gone historical realm comes back with all of its old land
+	var bri: Array = g.provinces_of("BRI")
+	check(not bri.is_empty(), "Brittany exists")
+	for q in bri:
+		g.provinces[q].owner = "FRA"
+		g.provinces[q].controller = "FRA"
+	g.nations.BRI.alive = false
+	g._rebuild_owned()
+	check(S.historical_release(g, "FRA", bri[0]) == "BRI", "Brittany can be restored")
+	plan = S.release_plan(g, "FRA", bri[0])
+	check(plan.historical and plan.lands.size() == bri.size(), "restored with all %d provinces" % bri.size())
+	check(S.release_province(g, "FRA", bri[0]) == "", "Brittany released")
+	check(g.nations.BRI.alive and g.nations.BRI.overlord == "FRA" and g.provinces_of("BRI").size() == bri.size() and g.nations.BRI.name == "Bretagne", "Brittany is back as a vassal")
+	check(not g.nations.BRI.flags.has("gen_flag") and not g.nations.BRI.flags.has("flag_of"), "a restored realm flies its own flag")
+	# historical subject types
+	check(S.allows(g, "ENG", "dominion") and not S.allows(g, "FRA", "dominion") and not S.allows(g, "SPA", "dominion"), "dominions only for England")
+	check(S.allows(g, "FRA", "appanage") and not S.allows(g, "ENG", "appanage") and not S.allows(g, "HAB", "appanage"), "appanages only for France")
+	g.nations.HAB.prestige = 100.0
+	var hq: int = -1
+	for q in g.provinces_of("HAB"):
+		if q != g.nations.HAB.capital:
+			hq = q
+			break
+	check(hq < 0 or S.appanage_block_reason(g, "HAB", hq) != "", "Austria grants no appanage")
+	g.nations.ENG.formed = "GBR"
+	check(S.allows(g, "ENG", "dominion"), "Great Britain keeps dominions")
+	g.nations.SCO.formed = "GBR"
+	check(S.allows(g, "SCO", "dominion"), "a Scottish Great Britain too")
+	# AI: no appanages outside France over many years
+	for y in 30:
+		S.ai_yearly(g)
+	var others := 0
+	for tg in g.order:
+		if tg != "FRA" and g.nations[tg].alive:
+			others += S.count(g, tg, "appanage")
+	check(others == 0, "no appanages outside France (%d)" % others)
 
 
 ## Colonial exhaustion: finished colonies build it up, it slows and prices new colonies, decays, saves;
@@ -5003,6 +5063,30 @@ func test_council() -> void:
 	check(C.members(ai).size() == 1, "AI appoints a councillor")
 	C.dismiss(g, "FRA", "army")
 	check(C.member(n, "army").is_empty(), "dismiss")
+
+
+## Autobuild switch and minimum treasury are one value for the economy panel and the master builder's seat.
+func test_autobuild_sync() -> void:
+	var g = new_game("FRA", 3)
+	var C = g.Council
+	var n = g.nations.FRA
+	n.gold = 2000.0
+	n.autobuild = false
+	check(C.hire(g, "FRA", "construction", 0) == "" and n.autobuild and C.auto_on(n, "construction"), "a new master builder switches autobuild on")
+	C.set_autobuild(g, n, false)
+	C.monthly(g, n)
+	check(not n.autobuild and not C.auto_on(n, "construction"), "the economy switch is not overridden by the seat each month")
+	C.set_auto(g, "FRA", "construction", true)
+	check(n.autobuild, "the seat's switch turns autobuild on")
+	C.set_reserve(n, 150.0)
+	check(C.opt(g, n, "construction", "reserve") == 150.0, "seat shows the economy panel's reserve")
+	check(C.cycle_opt(g, "FRA", "construction", "reserve") == "" and n.autobuild_reserve == 250.0, "cycling the seat's reserve moves to the next preset (%f)" % n.autobuild_reserve)
+	C.set_reserve(n, 1000.0)
+	C.cycle_opt(g, "FRA", "construction", "reserve")
+	check(n.autobuild_reserve == 0.0, "reserve cycle wraps around")
+	var g2 = new_game("FRA", 4)
+	g2.from_dict(JSON.parse_string(JSON.stringify(g.to_dict())))
+	check(g2.nations.FRA.autobuild_reserve == 0.0 and C.auto_on(g2.nations.FRA, "construction") == n.autobuild, "synced values survive a save")
 
 
 ## Council candidates roll different personal traits, so two people on one seat give different bonuses.
