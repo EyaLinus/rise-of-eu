@@ -78,7 +78,7 @@ func _init() -> void:
 		"test_goods_events",
 		"test_playable_flavour",
 		"test_hungary_powerhouse",
-		"test_colonial_events", "test_colonial_exhaustion", "test_subjects",
+		"test_colonial_events", "test_settlers_inland", "test_colonial_exhaustion", "test_subjects",
 		"test_event_balance",
 		"test_more_goods_and_softer_costs",
 		"test_supply_and_ai_stacks",
@@ -2969,36 +2969,54 @@ func test_gov_events() -> void:
 	check(n.gov.estates.klerus > before, "inquisition pleases the clergy")
 
 
-## EU5-style budget sliders: neutral by default, effects and gold per step, saved, AI tightens when poor.
+## State budget: taxes fill a pool of budget points, eight posts share it with falling returns per point;
+## gold per point, pool limits, lower taxes trim posts, save/load (also old 0..4 slider saves), AI spending.
 func test_budget() -> void:
 	var g = new_game("FRA")
 	var n = g.nations.FRA
 	var gv = g.govt
-	check(gv.budget.size() == 4, "four budget sliders")
-	check(n.bonus.budget.is_empty() and absf(gv.budget_cost(g, n)) < 0.001, "default budget is neutral")
+	check(gv.posts().size() == 8 and gv.budget_by_id.has("steuern") and not gv.is_post("steuern"), "taxes plus eight posts")
+	check(n.bonus.budget.is_empty() and gv.budget_used(n) == 0, "a new realm has spent no points")
+	var pool: int = gv.budget_points(n)
+	check(pool == 4 + n.rank + int(n.tech.adm / 9), "pool = base + rank + admin techs (%d)" % pool)
 	g.tick()
 	var inc: float = n.income
-	check(gv.set_budget(g, "FRA", "hof", 4) == "", "set court to max")
-	check(absf(gv.budget_cost(g, n) - 0.08 * inc) < 0.001, "lavish court costs 8 % of income")
-	check(absf(n.bonus.budget.prestige - 2.0) < 0.001 and n.bonus.budget.estate_adel > 0.0, "court gives prestige and pleases the nobility")
-	check(gv.set_budget(g, "FRA", "steuern", 0) == "", "set taxes to minimum")
-	check(absf(n.bonus.budget.tax + 0.2) < 0.001 and n.bonus.budget.unrest < 0.0, "mild taxes: less tax, less unrest")
-	check(gv.set_budget(g, "FRA", "bildung", 9) == "" and gv.budget_step(n, "bildung") == 4, "slider clamped to max")
-	check(gv.budget_slider_cost(n, "bildung", 0) < 0.0, "cutting research saves gold")
-	var exp_before: float = n.expenses
+	var base_cost: float = gv.budget_cost(g, n)
+	check(gv.set_budget(g, "FRA", "hof", 4) == "" and gv.budget_step(n, "hof") == mini(4, pool), "court up to four points")
+	check(absf(n.bonus.budget.prestige - gv.curve_sum(gv.budget_step(n, "hof"))) < 0.001 and n.bonus.budget.estate_adel > 0.0, "court gives prestige with falling returns")
+	check(gv.curve_sum(4) < 4.0 * gv.curve_sum(1) - 1.0, "four points give clearly less than four times one")
+	check(absf(gv.budget_cost(g, n) - base_cost - 0.01 * gv.budget_step(n, "hof") * inc) < 0.001, "every court point costs 1 % of income")
+	gv.set_budget(g, "FRA", "bildung", 4)
+	gv.set_budget(g, "FRA", "bau", 4)
+	check(gv.budget_used(n) == gv.budget_points(n) and gv.budget_free(n) == 0, "posts cannot take more points than the pool")
+	check(gv.budget_block(n, "verwaltung", 1) != "", "a full pool blocks the next point")
+	check(gv.set_budget(g, "FRA", "steuern", 4) == "" and gv.budget_free(n) == 2 and n.bonus.budget.tax > 0.19, "crushing taxes: +2 points, +20 % tax")
+	gv.set_budget(g, "FRA", "verwaltung", 2)
+	var before: int = gv.budget_used(n)
+	check(gv.set_budget(g, "FRA", "steuern", 0) == "" and gv.budget_used(n) == before - 4 and gv.budget_used(n) <= gv.budget_points(n), "lower taxes trim the posts")
+	check(n.bonus.budget.tax < -0.19 and n.bonus.budget.unrest < 0.0, "mild taxes: less tax, less unrest")
 	g.tick()
-	check(n.expenses > 0.0 and absf(gv.budget_cost(g, n)) > 0.0, "budget cost is part of expenses (%.2f vs %.2f)" % [n.expenses, exp_before])
+	check(n.expenses > 0.0 and gv.budget_cost(g, n) > base_cost, "budget cost is part of expenses")
 	var text := JSON.stringify(g.to_dict())
 	var g2 = new_game("FRA", 3)
 	g2.from_dict(JSON.parse_string(text))
-	check(g2.govt.budget_step(g2.nations.FRA, "hof") == 4 and g2.nations.FRA.bonus.budget.has("prestige"), "budget survives save/load")
+	var n2 = g2.nations.FRA
+	check(g2.govt.budget_used(n2) == gv.budget_used(n) and g2.govt.budget_step(n2, "steuern") == 0, "budget survives save/load")
+	# a save from before the budget points: sliders 0..4 with neutral 2 -> points above neutral
+	var d: Dictionary = n.gov.duplicate(true)
+	d.erase("budget_v")
+	d.budget = {"steuern": 3, "hof": 4, "heer": 1, "bildung": 3}
+	g2.govt.load_save(n2, d)
+	check(g2.govt.budget_step(n2, "hof") == 2 and g2.govt.budget_step(n2, "heer") == 0 and g2.govt.budget_step(n2, "bildung") == 1 and g2.govt.budget_step(n2, "steuern") == 3, "old slider saves convert to points")
 	var ai = g.nations.ENG
 	ai.gold = 0.0
 	gv._ai_budget(g, ai)
-	check(gv.budget_step(ai, "hof") == 1 and gv.budget_step(ai, "bildung") == 1 and gv.budget_step(ai, "heer") <= 2, "poor AI cuts court, research and never raises the army budget")
+	var poor_used: int = gv.budget_used(ai)
+	check(poor_used <= gv.budget_points(ai) / 3 + 1 and gv.budget_step(ai, "steuern") >= 2, "poor AI keeps points (and gold) back")
 	ai.gold = 5000.0
 	gv._ai_budget(g, ai)
-	check(gv.budget_step(ai, "hof") == 3 and gv.budget_step(ai, "bildung") == 3, "rich AI spends on court and research")
+	check(gv.budget_used(ai) == gv.budget_points(ai) and gv.budget_step(ai, "bildung") >= 1 and gv.budget_step(ai, "hof") >= 1, "rich AI spends every point, research and court first")
+	check(gv.budget_step(ai, "bildung") < 4 or gv.budget_points(ai) >= 10, "AI spreads its points")
 
 
 ## eco_ events/missions (tools/content/eco_events.py): references are valid and the new conditions/effects work.
@@ -3082,7 +3100,7 @@ func test_morale_modifiers() -> void:
 	check(absf(g.power_max("FRA") - base - 0.2) < 0.001, "standing army law raises max morale")
 	var r0: float = g.mod(n, "army_power_regen")
 	g.govt.set_budget(g, "FRA", "heer", 4)
-	check(absf(g.mod(n, "army_power_regen") - r0 - 0.5) < 0.001, "lavish army budget speeds up morale recovery")
+	check(g.govt.budget_step(n, "heer") >= 2 and absf(g.mod(n, "army_power_regen") - r0 - 0.25 * g.govt.curve_sum(g.govt.budget_step(n, "heer"))) < 0.001, "lavish army budget speeds up morale recovery")
 	check(g.govt.adv_by_id.has("drillmeister") and g.govt.adv_by_id.drillmeister.effects.has("army_power"), "drill master advisor")
 
 
@@ -4557,6 +4575,34 @@ func test_hungary_powerhouse() -> void:
 
 
 ## Colonial founding events: colony_grant settles the first free listed province, discover only reveals the coast.
+## Settlers are not only for Atlantic realms: Russia (no Atlantic coast) sees them and can settle native
+## land next to its own, which it learns about every year (PR: settlers for Russia).
+func test_settlers_inland() -> void:
+	const Col = preload("res://scripts/core/colonial.gd")
+	const Dbg = preload("res://scripts/core/debug_tools.gd")
+	var g = new_game("RUS", 5)
+	g.bal.explore_dip_tech = 0
+	check(not g.atlantic_tags.has("RUS") and Col.can_settle(g, "RUS") and not Col.can_settle(g, "AZT"), "every Old World realm with the tech has settlers, natives do not")
+	var target := -1
+	var border := -1
+	for pid in g.provinces_of(Col.NATIVE):
+		for a in g.provinces[pid].adj:
+			var o: String = g.provinces[a].owner
+			if o != Col.NATIVE and o != "" and not Col.is_native_realm(g, o) and g.nations[o].capital != a:
+				target = pid
+				border = a
+				break
+		if target >= 0 and not Col.knows(g, "RUS", target):
+			break
+	check(target >= 0, "some native land borders an Old World realm")
+	Dbg.take_province(g, "RUS", border)
+	Col.yearly(g)
+	check(Col.knows(g, "RUS", target), "own land reveals the native land next to it")
+	g.nations.RUS.gold = 5000.0
+	var why: String = Col.colony_block_reason(g, "RUS", target)
+	check(why == "" or why.begins_with("Ozeanien"), "a non-Atlantic realm can settle native land next to its own (%s)" % why)
+
+
 func test_colonial_events() -> void:
 	var g = new_game("FRA", 5)
 	var q: int = g.key_to_pid["quisqueya"]

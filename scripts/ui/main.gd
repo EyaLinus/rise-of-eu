@@ -1600,8 +1600,8 @@ func _update_top() -> void:
 	top_labels.army.text = Icons.prefix("army") + "%d/%d" % [game.regs_counted(game.player), game.force_cap(game.player)]
 	top_labels.ae.text = Icons.prefix("ae") + "%d" % n.ae
 	_update_stability_top(n)
-	# settlers once the realm can colonize (Atlantic realm with the exploration tech)
-	var colon: bool = game.atlantic_tags.has(game.player) and Colonial.can_explore_tech(game, n)
+	# settlers once the realm can colonize (any Old World realm with the exploration tech, not only Atlantic ones)
+	var colon: bool = Colonial.can_settle(game, game.player)
 	top_slots.settlers.visible = colon
 	if colon:
 		var used: int = Colonial.running_colonies(game, game.player).size()
@@ -3219,7 +3219,7 @@ func _economy_overview() -> void:
 	var lrow := HBoxContainer.new()
 	lrow.add_theme_constant_override("separation", 6)
 	lrow.add_child(_btn("⚖️ Haushalt", func(): _open_panel("government"),
-		"Schieberegler im Regierungs-Screen: Steuerdruck, Hofhaltung, Militärbudget und Forschung."))
+		"Staatshaushalt im Regierungs-Screen: Steuerdruck füllt die Budgetpunkte, acht Posten (Hof, Forschung, Heer, Flotte, Bau, Verwaltung, Kirche, Gesandte) teilen sie sich."))
 	var lsize: float = Eco.loan_size(game, n)
 	lrow.add_child(_btn("🏦 Kredit +%d" % int(lsize), func():
 		_act(Eco.take_loan(game, me), "🏦 Kredit aufgenommen"),
@@ -3681,8 +3681,9 @@ func _panel_native_land(p) -> void:
 func _new_world_section() -> void:
 	var me: String = game.player
 	var n = game.nations[me]
-	if not game.atlantic_tags.has(me):
+	if Colonial.is_native_realm(game, me):
 		return
+	var atlantic: bool = game.atlantic_tags.has(me)
 	if not _section("nat_newworld", "🧭 Neue Welt, Afrika und Ozeanien", true,
 			"Entdeckungsfahrten decken die Meere und Küsten Amerikas, Afrikas und Ozeaniens auf (Golf von Guinea, Südatlantik, Kap, Indischer Ozean, dann Ostindischer Ozean und die Meere um Australien), Siedler gründen dort Kolonien. Ab Diplomatie-Technologie %d." % int(game.bal.explore_dip_tech)):
 		return
@@ -3708,7 +3709,9 @@ func _new_world_section() -> void:
 	var rw: String = Colonial.recruit_block_reason(game, me)
 	side_box.add_child(_btn("🏕 Siedler anwerben · %d 🕊️" % int(Colonial.recruit_cost(game, n)), func(): _act(Colonial.recruit_colonist(game, me), "🏕 Neue Siedler stehen bereit"),
 			"Diplomatie einsetzen: eine Siedlergruppe mehr, für immer (höchstens %d, jede weitere teurer)." % int(game.bal.recruit_colonist_max) + (("\n❌ " + rw) if rw != "" else ""), rw != ""))
-	if not n.expedition.is_empty():
+	if not atlantic:
+		side_box.add_child(_lbl("⛵ Entdeckungsfahrten brauchen eine Küste am Atlantik, Ärmelkanal oder an der Nordsee. Siedler gründen trotzdem Kolonien im Nachbarland der Ureinwohner und an bekannten Küsten.", 14, Color(0.8, 0.82, 0.86)))
+	elif not n.expedition.is_empty():
 		side_box.add_child(_lbl("⛵ Expedition nach %s: noch %d Monate" % [game.Naval.sea_name(game, n.expedition.sea), int(n.expedition.months)], 15, Color(0.95, 0.85, 0.5)))
 	else:
 		var acts := []
@@ -5115,8 +5118,12 @@ func _advice() -> Array:
 			add.call("power_" + k, "%s Macht staut sich (%d)" % [{"adm": "📜", "dip": "🕊️", "mil": "⚔️"}[k], int(n.get(k))],
 					"Ab %d fließt der Überschuss automatisch in die billigste Entwicklung, statt gezielt zu wirken." % int(game.bal.power_cap),
 					"Selbst entwickeln, forschen, Berater oder die Aktionen im Nationsfenster nutzen.", "", "nation")
-	if game.atlantic_tags.has(me) and Colonial.can_explore_tech(game, n):
-		if n.expedition.is_empty() and not Colonial.explore_targets(game, me).is_empty() and n.gold >= Colonial.explore_cost(game, n):
+	var bfree: int = game.govt.budget_free(n)
+	if bfree > 0:
+		add.call("budget_free", "🎯 %d Budgetpunkt%s frei" % [bfree, "e" if bfree > 1 else ""], "Ungenutzte Budgetpunkte bringen nichts.",
+				"Regierung → 💰 Haushalt: Punkte auf Hof, Forschung, Heer, Flotte, Bau, Verwaltung, Kirche oder Gesandte verteilen.", "", "government")
+	if Colonial.can_settle(game, me):
+		if game.atlantic_tags.has(me) and n.expedition.is_empty() and not Colonial.explore_targets(game, me).is_empty() and n.gold >= Colonial.explore_cost(game, n):
 			add.call("explore", "⛵ Entdeckungsfahrt möglich", "Im Westen liegen unbekannte Meere und Länder.", "Nationsfenster → 🧭 Neue Welt: Expedition ausschicken.", "", "nation")
 		if Colonial.running_colonies(game, me).size() < Colonial.colonists(game, n):
 			var col := -1

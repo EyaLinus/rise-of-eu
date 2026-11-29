@@ -1,0 +1,3 @@
+- Siedler gibt es jetzt für jedes Reich der Alten Welt mit der nötigen Diplomatie-Technologie, nicht nur für Reiche mit Atlantikküste: Russland und Co. sehen Siedler in der Leiste oben, können Siedler anwerben und Ureinwohnerland neben dem eigenen Reich (z. B. Sibirien) besiedeln. Ureinwohnerland an der eigenen Grenze wird jedes Jahr automatisch bekannt.
+- Wer später eine Küste am Atlantik, Ärmelkanal oder an der Nordsee erobert, darf auch Entdeckungsfahrten ausschicken.
+- KI-Reiche ohne Atlantikküste besiedeln jetzt auch Ureinwohnerland direkt neben ihrem Reich (z. B. Russland Richtung Sibirien), etwas zurückhaltender als die Seemächte.

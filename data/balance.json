@@ -464,6 +464,7 @@
   "ai_tribe_max_provinces": 14,
   "ai_tribe_reserve": 40.0,
   "ai_colonial_drive": 0.3,
+  "ai_overland_drive": 0.2,
   "ai_colony_reserve": 80.0,
   "colony_cost_per_colony": 0.08,
   "native_raid_destroy": 0.25,

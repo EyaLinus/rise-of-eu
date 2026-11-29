@@ -549,22 +549,42 @@ ESTATES = [
      {"tax": 0.05, "production": 0.05}, {"trade": -0.1, "unrest": 0.5}),
 ]
 
-# Budget sliders (EU5-like, simple): (id, name, text, step names, effects per step away from "normal",
-# gold cost per step as share of monthly income). Step 2 is neutral, so default nations are unchanged.
-BUDGET = [
-    ("steuern", "Steuerdruck", "Wie hart die Steuereintreiber zugreifen.",
-     ["sehr mild", "mild", "normal", "hoch", "erdrückend"],
-     {"tax": 0.1, "unrest": 0.4, "estate_buerger": -6, "estate_adel": -3}, 0.0),
-    ("hof", "Hofhaltung", "Feste, Gesandte und Mäzene. Kostet Gold, bringt Ansehen und einen zufriedenen Adel.",
-     ["karg", "sparsam", "normal", "prächtig", "verschwenderisch"],
-     {"prestige": 1.0, "dip": 0.5, "estate_adel": 5}, 0.04),
-    ("heer", "Militärbudget", "Sold, Ausrüstung und Drill der Armee.",
-     ["minimal", "knapp", "normal", "großzügig", "Kriegsfuß"],
-     {"maintenance": 0.15, "combat": 0.04, "manpower": 0.05, "army_power_regen": 0.25}, 0.0),
-    ("bildung", "Forschung", "Universitäten, Gelehrte und Druckereien.",
-     ["keine", "wenig", "normal", "gefördert", "Akademien"],
-     {"tech_cost": -0.07, "adm": 0.25, "estate_klerus": 3}, 0.04),
+# State budget ("Staatshaushalt", v1.1.3): taxes fill a pool of budget points, the posts compete for them.
+# Taxes: (id, name, text, step names, effects per step away from "normal"); every step also gives +-1 point.
+TAXES = ("steuern", "Steuerdruck", "Wie hart die Steuereintreiber zugreifen. Jede Stufe über normal bringt einen Budgetpunkt mehr, jede darunter einen weniger.",
+         ["sehr mild", "mild", "normal", "hoch", "erdrückend"],
+         {"tax": 0.1, "unrest": 0.3, "estate_buerger": -4, "estate_adel": -2})
+# Posts: (id, icon, name, text, level names for 1..4 points, effects of the first point, gold per point as
+# share of monthly income). Every further point gives less (budget_curve), so spreading pays off.
+POSTS = [
+    ("hof", "👑", "Hofhaltung", "Feste, Gesandte und Mäzene: Ansehen und ein zufriedener Adel.",
+     ["gepflegt", "prächtig", "glanzvoll", "verschwenderisch"],
+     {"prestige": 1.0, "dip": 0.2, "estate_adel": 4}, 0.01),
+    ("bildung", "🎓", "Forschung", "Universitäten, Gelehrte und Druckereien: billigere Technologien.",
+     ["gefördert", "Universitäten", "Akademien", "Gelehrtenrepublik"],
+     {"tech_cost": -0.05, "adm": 0.15, "estate_klerus": 2}, 0.01),
+    ("heer", "⚔️", "Heer", "Sold, Ausrüstung und Drill: stärkere Armeen, aber höherer Unterhalt.",
+     ["gedrillt", "gut gerüstet", "Elite", "Kriegsfuß"],
+     {"combat": 0.04, "army_power_regen": 0.25, "manpower": 0.05, "maintenance": 0.1}, 0.0),
+    ("flotte", "⚓", "Flotte", "Werften, Seekarten und Matrosen: stärkere und billigere Schiffe.",
+     ["Werften", "Seekarten", "Admiralität", "Seemacht"],
+     {"naval": 0.08, "ship_cost": -0.06}, 0.01),
+    ("bau", "🏗️", "Bauwesen", "Baumeister, Steinbrüche und Straßen: billigeres Bauen und Entwickeln.",
+     ["Bauhütten", "Steinbrüche", "Baumeister", "große Bauten"],
+     {"build_cost": -0.06, "develop_cost": -0.04}, 0.01),
+    ("verwaltung", "📜", "Verwaltung", "Beamte und Schreiber: weniger Unruhe, schnellere Eingliederung, etwas mehr Steuern.",
+     ["Schreibstuben", "Beamte", "Kanzleien", "Bürokratie"],
+     {"unrest": -0.3, "coring": -0.06, "tax": 0.03, "estate_buerger": 2}, 0.01),
+    ("kirche", "⛪", "Kirche", "Stiftungen, Prediger und Missionare: Stabilität und Glaubenseinheit.",
+     ["Stiftungen", "Prediger", "Missionare", "Gottesstaat"],
+     {"stability": 0.04, "religious_unrest": -0.1, "conversion": 0.1, "estate_klerus": 4}, 0.01),
+    ("gesandte", "🕊️", "Gesandte", "Botschaften und Spione an fremden Höfen: Diplomatie und schnellerer AE-Abbau.",
+     ["Boten", "Botschaften", "Spione", "Netz an allen Höfen"],
+     {"ae_decay": 0.1, "dip": 0.25, "trade": 0.02}, 0.01),
 ]
+BUDGET = [{"id": TAXES[0], "kind": "taxes", "icon": "💰", "name": TAXES[1], "text": TAXES[2], "steps": TAXES[3], "per_step": TAXES[4], "cost": 0.0}] + [
+    {"id": i, "kind": "post", "icon": ic, "name": nm, "text": tx, "steps": ["keine Mittel"] + st, "per_step": e, "cost": c}
+    for i, ic, nm, tx, st, e, c in POSTS]
 
 # Estate crisis events, fired by government.gd when an estate is angry (id suffix = estate id)
 ESTATE_EVENTS = {
@@ -1044,9 +1064,11 @@ def build():
            "estates": [{"id": i, "name": nm, "text": tx, "loyal": lo, "angry": an} for i, nm, tx, lo, an in ESTATES],
            "estate_events": [{"id": "estate_crisis_" + k, "title": v[0], "text": v[1], "image": v[2],
                               "options": [{"text": t, "effects": e} for t, e in v[3]]} for k, v in ESTATE_EVENTS.items()],
-           "budget": [{"id": i, "name": nm, "text": tx, "steps": st, "per_step": e, "cost": c}
-                      for i, nm, tx, st, e, c in BUDGET],
+           "budget": BUDGET,
            "budget_default": 2,
+           # pool = base + rank + adm techs / per_adm_tech + (tax step - 2); point k of a post gives curve[k-1] x effects
+           "budget_points": {"base": 4, "per_rank": 1, "per_adm_tech": 9, "max_per_post": 4},
+           "budget_curve": [1.0, 0.8, 0.6, 0.4],
            "reforms": [{"id": i, "name": nm, "year": y, "text": FLAVOUR["r:" + i], "options": [{"id": oi, "name": on, "effects": oe, "text": ot}
                                                                 for oi, on, oe, ot in opts]} for i, nm, y, opts in REFORMS],
            "reform_cost": 100, "reform_cost_step": 50, "reform_change_years": 25,

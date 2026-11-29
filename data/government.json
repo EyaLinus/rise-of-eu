@@ -339,8 +339,10 @@
  "budget": [
   {
    "id": "steuern",
+   "kind": "taxes",
+   "icon": "💰",
    "name": "Steuerdruck",
-   "text": "Wie hart die Steuereintreiber zugreifen.",
+   "text": "Wie hart die Steuereintreiber zugreifen. Jede Stufe über normal bringt einen Budgetpunkt mehr, jede darunter einen weniger.",
    "steps": [
     "sehr mild",
     "mild",
@@ -350,69 +352,187 @@
    ],
    "per_step": {
     "tax": 0.1,
-    "unrest": 0.4,
-    "estate_buerger": -6,
-    "estate_adel": -3
+    "unrest": 0.3,
+    "estate_buerger": -4,
+    "estate_adel": -2
    },
    "cost": 0.0
   },
   {
    "id": "hof",
+   "kind": "post",
+   "icon": "👑",
    "name": "Hofhaltung",
-   "text": "Feste, Gesandte und Mäzene. Kostet Gold, bringt Ansehen und einen zufriedenen Adel.",
+   "text": "Feste, Gesandte und Mäzene: Ansehen und ein zufriedener Adel.",
    "steps": [
-    "karg",
-    "sparsam",
-    "normal",
+    "keine Mittel",
+    "gepflegt",
     "prächtig",
+    "glanzvoll",
     "verschwenderisch"
    ],
    "per_step": {
     "prestige": 1.0,
-    "dip": 0.5,
-    "estate_adel": 5
+    "dip": 0.2,
+    "estate_adel": 4
    },
-   "cost": 0.04
+   "cost": 0.01
+  },
+  {
+   "id": "bildung",
+   "kind": "post",
+   "icon": "🎓",
+   "name": "Forschung",
+   "text": "Universitäten, Gelehrte und Druckereien: billigere Technologien.",
+   "steps": [
+    "keine Mittel",
+    "gefördert",
+    "Universitäten",
+    "Akademien",
+    "Gelehrtenrepublik"
+   ],
+   "per_step": {
+    "tech_cost": -0.05,
+    "adm": 0.15,
+    "estate_klerus": 2
+   },
+   "cost": 0.01
   },
   {
    "id": "heer",
-   "name": "Militärbudget",
-   "text": "Sold, Ausrüstung und Drill der Armee.",
+   "kind": "post",
+   "icon": "⚔️",
+   "name": "Heer",
+   "text": "Sold, Ausrüstung und Drill: stärkere Armeen, aber höherer Unterhalt.",
    "steps": [
-    "minimal",
-    "knapp",
-    "normal",
-    "großzügig",
+    "keine Mittel",
+    "gedrillt",
+    "gut gerüstet",
+    "Elite",
     "Kriegsfuß"
    ],
    "per_step": {
-    "maintenance": 0.15,
     "combat": 0.04,
+    "army_power_regen": 0.25,
     "manpower": 0.05,
-    "army_power_regen": 0.25
+    "maintenance": 0.1
    },
    "cost": 0.0
   },
   {
-   "id": "bildung",
-   "name": "Forschung",
-   "text": "Universitäten, Gelehrte und Druckereien.",
+   "id": "flotte",
+   "kind": "post",
+   "icon": "⚓",
+   "name": "Flotte",
+   "text": "Werften, Seekarten und Matrosen: stärkere und billigere Schiffe.",
    "steps": [
-    "keine",
-    "wenig",
-    "normal",
-    "gefördert",
-    "Akademien"
+    "keine Mittel",
+    "Werften",
+    "Seekarten",
+    "Admiralität",
+    "Seemacht"
    ],
    "per_step": {
-    "tech_cost": -0.07,
-    "adm": 0.25,
-    "estate_klerus": 3
+    "naval": 0.08,
+    "ship_cost": -0.06
    },
-   "cost": 0.04
+   "cost": 0.01
+  },
+  {
+   "id": "bau",
+   "kind": "post",
+   "icon": "🏗️",
+   "name": "Bauwesen",
+   "text": "Baumeister, Steinbrüche und Straßen: billigeres Bauen und Entwickeln.",
+   "steps": [
+    "keine Mittel",
+    "Bauhütten",
+    "Steinbrüche",
+    "Baumeister",
+    "große Bauten"
+   ],
+   "per_step": {
+    "build_cost": -0.06,
+    "develop_cost": -0.04
+   },
+   "cost": 0.01
+  },
+  {
+   "id": "verwaltung",
+   "kind": "post",
+   "icon": "📜",
+   "name": "Verwaltung",
+   "text": "Beamte und Schreiber: weniger Unruhe, schnellere Eingliederung, etwas mehr Steuern.",
+   "steps": [
+    "keine Mittel",
+    "Schreibstuben",
+    "Beamte",
+    "Kanzleien",
+    "Bürokratie"
+   ],
+   "per_step": {
+    "unrest": -0.3,
+    "coring": -0.06,
+    "tax": 0.03,
+    "estate_buerger": 2
+   },
+   "cost": 0.01
+  },
+  {
+   "id": "kirche",
+   "kind": "post",
+   "icon": "⛪",
+   "name": "Kirche",
+   "text": "Stiftungen, Prediger und Missionare: Stabilität und Glaubenseinheit.",
+   "steps": [
+    "keine Mittel",
+    "Stiftungen",
+    "Prediger",
+    "Missionare",
+    "Gottesstaat"
+   ],
+   "per_step": {
+    "stability": 0.04,
+    "religious_unrest": -0.1,
+    "conversion": 0.1,
+    "estate_klerus": 4
+   },
+   "cost": 0.01
+  },
+  {
+   "id": "gesandte",
+   "kind": "post",
+   "icon": "🕊️",
+   "name": "Gesandte",
+   "text": "Botschaften und Spione an fremden Höfen: Diplomatie und schnellerer AE-Abbau.",
+   "steps": [
+    "keine Mittel",
+    "Boten",
+    "Botschaften",
+    "Spione",
+    "Netz an allen Höfen"
+   ],
+   "per_step": {
+    "ae_decay": 0.1,
+    "dip": 0.25,
+    "trade": 0.02
+   },
+   "cost": 0.01
   }
  ],
  "budget_default": 2,
+ "budget_points": {
+  "base": 4,
+  "per_rank": 1,
+  "per_adm_tech": 9,
+  "max_per_post": 4
+ },
+ "budget_curve": [
+  1.0,
+  0.8,
+  0.6,
+  0.4
+ ],
  "reforms": [
   {
    "id": "grundlage",

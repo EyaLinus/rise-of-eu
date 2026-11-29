@@ -162,6 +162,12 @@ static func knows_sea(g, tag: String, sea: String) -> bool:
 	return g.nations[tag].known_seas.has(sea)
 
 
+## Settlers work for every Old World realm with the exploration tech (land next to its own, or known coasts
+## by sea), not only for the Atlantic realms: those are only the ones that send out expeditions.
+static func can_settle(g, tag: String) -> bool:
+	return g.nations.has(tag) and g.nations[tag].alive and not is_native_realm(g, tag) and can_explore_tech(g, g.nations[tag])
+
+
 static func _old_atlantic_coast(g, tag: String) -> bool:
 	for s in g.seas:
 		if s.id in ["atlantic", "channel", "irish", "north"]:
@@ -653,6 +659,13 @@ static func monthly(g) -> void:
 			_expedition_tick(g, n)
 		if tag != g.player and (g.month + tag.hash()) % 4 == 0:
 			_ai(g, n)
+	# overland settlers (Russia into Siberia): AI realms without an Atlantic coast settle only next to own land
+	for tag in g.order:
+		if tag == g.player or (g.month + tag.hash()) % 6 != 0 or g.atlantic_tags.has(tag):
+			continue
+		var m = g.nations[tag]
+		if m.alive and not is_native_realm(g, tag) and can_explore_tech(g, m):
+			_ai_overland(g, m)
 
 
 ## Yearly: settlers push inland, and old discoveries become common knowledge.
@@ -663,10 +676,9 @@ static func yearly(g) -> void:
 		var n = g.nations[tag]
 		if not n.alive or is_native_realm(g, tag):
 			continue
-		for pid in g.provinces_of(tag):
-			if is_new_world(g, pid):
-				for a in g.provinces[pid].adj:
-					reveal(g, tag, a)
+		for pid in g.provinces_of(tag):  # neighbours of all own land (also Siberia next to Russia)
+			for a in g.provinces[pid].adj:
+				reveal(g, tag, a)
 	var spread: int = int(g.bal.map_spread_years) * 12
 	var common_seas := []
 	var common_pids := []
@@ -678,6 +690,11 @@ static func yearly(g) -> void:
 			common_pids.append_array(g.sea_by_id.get(k.substr(2), {}).get("provinces", []))
 		else:
 			common_pids.append(int(k))
+	# realms that conquered an Atlantic or North Sea coast become explorers too
+	for tag in g.order:
+		var m = g.nations[tag]
+		if m.alive and not g.atlantic_tags.has(tag) and not is_native_realm(g, tag) and _old_atlantic_coast(g, tag):
+			g.atlantic_tags.append(tag)
 	if common_seas.is_empty() and common_pids.is_empty():
 		return
 	for tag in g.order:
@@ -730,6 +747,32 @@ static func _ai(g, n) -> void:
 			best_v = v
 			best = pid
 	# only with a monthly surplus that carries the colony's upkeep (else colonies drive realms into debt)
+	if best >= 0 and n.gold > colony_cost(g, n.tag, best) + reserve and n.income - n.expenses > float(g.bal.colony_upkeep) * 2.0:
+		start_colony(g, n.tag, best)
+
+
+## AI of a realm without an Atlantic coast: no expeditions, colonies only on native land next to its own,
+## at a lower drive (bal.ai_overland_drive) than the sea powers.
+static func _ai_overland(g, n) -> void:
+	var drive: float = float(g.bal.get("ai_overland_drive", 0.2))
+	if drive <= 0.0 or g.is_at_war(n.tag) or g.rng.randf() > drive:
+		return
+	if n.col_exhaust > float(g.bal.ai_col_exhaust_pause) or running_colonies(g, n.tag).size() >= colonists(g, n):
+		return
+	var best := -1
+	var best_v := -1e9
+	for pid in g.provinces_of(n.tag):
+		for a in g.provinces[pid].adj:
+			var p = g.provinces[a]
+			if p.owner != NATIVE or p.colonist != "" or not knows(g, n.tag, a):
+				continue
+			if region(g, a) == "oceania" and g.year() < int(g.bal.oceania_year):
+				continue
+			var v: float = p.dev * 2.0 - p.natives * 0.6 + float(g.goods_def[p.good].price) * 10.0 + g.rng.randf() * 2.0
+			if v > best_v:
+				best_v = v
+				best = a
+	var reserve: float = float(g.bal.ai_colony_reserve) / drive
 	if best >= 0 and n.gold > colony_cost(g, n.tag, best) + reserve and n.income - n.expenses > float(g.bal.colony_upkeep) * 2.0:
 		start_colony(g, n.tag, best)
 
