@@ -87,7 +87,7 @@ func _init() -> void:
 		"test_tribes",
 		"test_perf_caches",
 		"test_modifier_keys_known",
-		"test_old_save_tech_levels", "test_council", "test_council_traits", "test_start_alliance", "test_hardship_events", "test_elections", "test_ai_uses_government", "test_long_run_no_softlock", "test_emoji_coverage", "test_event_pictures", "test_ui_kit",
+		"test_old_save_tech_levels", "test_council", "test_autobuild_sync", "test_council_traits", "test_start_alliance", "test_hardship_events", "test_elections", "test_ai_uses_government", "test_long_run_no_softlock", "test_emoji_coverage", "test_event_pictures", "test_ui_kit",
 	]:
 		if not only.is_empty() and not only.has(t):
 			continue
@@ -4943,6 +4943,30 @@ func test_council() -> void:
 	check(C.members(ai).size() == 1, "AI appoints a councillor")
 	C.dismiss(g, "FRA", "army")
 	check(C.member(n, "army").is_empty(), "dismiss")
+
+
+## Autobuild switch and minimum treasury are one value for the economy panel and the master builder's seat.
+func test_autobuild_sync() -> void:
+	var g = new_game("FRA", 3)
+	var C = g.Council
+	var n = g.nations.FRA
+	n.gold = 2000.0
+	n.autobuild = false
+	check(C.hire(g, "FRA", "construction", 0) == "" and n.autobuild and C.auto_on(n, "construction"), "a new master builder switches autobuild on")
+	C.set_autobuild(g, n, false)
+	C.monthly(g, n)
+	check(not n.autobuild and not C.auto_on(n, "construction"), "the economy switch is not overridden by the seat each month")
+	C.set_auto(g, "FRA", "construction", true)
+	check(n.autobuild, "the seat's switch turns autobuild on")
+	C.set_reserve(n, 150.0)
+	check(C.opt(g, n, "construction", "reserve") == 150.0, "seat shows the economy panel's reserve")
+	check(C.cycle_opt(g, "FRA", "construction", "reserve") == "" and n.autobuild_reserve == 250.0, "cycling the seat's reserve moves to the next preset (%f)" % n.autobuild_reserve)
+	C.set_reserve(n, 1000.0)
+	C.cycle_opt(g, "FRA", "construction", "reserve")
+	check(n.autobuild_reserve == 0.0, "reserve cycle wraps around")
+	var g2 = new_game("FRA", 4)
+	g2.from_dict(JSON.parse_string(JSON.stringify(g.to_dict())))
+	check(g2.nations.FRA.autobuild_reserve == 0.0 and C.auto_on(g2.nations.FRA, "construction") == n.autobuild, "synced values survive a save")
 
 
 ## Council candidates roll different personal traits, so two people on one seat give different bonuses.

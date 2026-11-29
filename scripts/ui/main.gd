@@ -20,6 +20,7 @@ const Warfare = preload("res://scripts/core/warfare.gd")
 const Naval = preload("res://scripts/core/naval.gd")
 const FirstSteps = preload("res://scripts/core/first_steps.gd")
 const GovScreen = preload("res://scripts/ui/gov_screen.gd")
+const CouncilScreen = preload("res://scripts/ui/council_screen.gd")
 const DebugScreen = preload("res://scripts/ui/debug_screen.gd")
 const Ledger = preload("res://scripts/core/ledger.gd")
 const PixelEmoji = preload("res://scripts/ui/pixel_emoji.gd")
@@ -3047,6 +3048,7 @@ func _province_army(p) -> void:
 	var me: String = game.player
 	var pid: int = p.id
 	var n = game.nations[me]
+	side_box.add_child(CouncilScreen.strip(self, game, n, ["army", "war"]))
 	var Un = game.Units
 	var tm: Dictionary = Un.template_mix(game, me, n.recruit_tmpl)
 	var c := int(game.regiment_cost(me) * Un.cost_mult(game, me, tm))
@@ -3102,6 +3104,7 @@ func _province_armies(pid: int) -> void:
 func _province_buildings(p) -> void:
 	var me: String = game.player
 	var Eco = game.Economy
+	side_box.add_child(CouncilScreen.strip(self, game, game.nations[me], ["construction", "coin"]))
 	var head := "🏗️ Gebäude: %d / %d Plätze" % [p.buildings.size(), Eco.slots(game, p)]
 	if not p.constructing.is_empty():
 		var cd: Dictionary = game.buildings_def[p.constructing.id]
@@ -3175,6 +3178,7 @@ func _economy_overview() -> void:
 	var me: String = game.player
 	var n = game.nations[me]
 	var Eco = game.Economy
+	side_box.add_child(CouncilScreen.strip(self, game, n, ["construction", "coin"]))
 	var trib: float = game.tribute_income(me)
 	var intr: float = Eco.interest(game, n)
 	var budget: float = game.govt.budget_cost(game, n)
@@ -3244,9 +3248,7 @@ func _economy_overview() -> void:
 	var arow := HBoxContainer.new()
 	arow.add_theme_constant_override("separation", 6)
 	var ab := _btn("🤖 Autobau: " + ("AN" if n.autobuild else "AUS"), func():
-		n.autobuild = not n.autobuild
-		if n.autobuild:
-			Eco.autobuild(game, n)
+		game.Council.set_autobuild(game, n, not n.autobuild)
 		_refresh(), "Baut automatisch das lohnendste Gebäude, solange die Kasse danach nicht unter die Mindestkasse fällt.")
 	ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	arow.add_child(ab)
@@ -3254,7 +3256,7 @@ func _economy_overview() -> void:
 		for step in [-50, 50]:
 			var st: int = step
 			arow.add_child(_btn("−" if st < 0 else "+", func():
-				n.autobuild_reserve = clampf(n.autobuild_reserve + st, 0.0, 5000.0)
+				game.Council.set_reserve(n, n.autobuild_reserve + st)
 				_refresh(), "Mindestkasse um %d ändern: Autobau gibt nur Gold darüber aus." % absi(st)))
 		var rl := _lbl("Rest ≥ %d💰" % int(n.autobuild_reserve), 15)
 		rl.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -3276,6 +3278,7 @@ func _economy_trade() -> void:
 	var me: String = game.player
 	var n = game.nations[me]
 	var Eco = game.Economy
+	side_box.add_child(CouncilScreen.strip(self, game, n, ["trade"]))
 	side_box.add_child(_lbl("🏬 Handel · Händler %d / %d" % [n.merchants.size(), Eco.merchant_count(game, n)], 22))
 	side_box.add_child(_btn("🤖 Händler automatisch: " + ("AN" if n.merchant_auto else "AUS"), func():
 		n.merchant_auto = not n.merchant_auto
@@ -3451,6 +3454,8 @@ func _panel_army(id: int) -> void:
 		_close_panel()
 		return
 	side_title.text = "🛡️ Armee von " + game.nations[a.owner].name
+	if a.owner == game.player:
+		side_box.add_child(CouncilScreen.strip(self, game, game.nations[a.owner], ["war", "army"]))
 	var pm: float = game.power_max(a.owner)
 	var chips := [
 		_chip("🛡️ %.1f / %.1f Reg." % [a.regs, a.full], "Stärke: aktuelle / volle Regimenter."),
@@ -4123,6 +4128,7 @@ func _panel_modifiers() -> void:
 func _panel_diplomacy() -> void:
 	var me: String = game.player
 	side_title.text = "🤝 Diplomatie"
+	side_box.add_child(CouncilScreen.strip(self, game, game.nations[me], ["diplo"]))
 	side_box.add_child(_row([_btn("🏆 Rangliste", _open_panel.bind("ranking")), _btn("👑 Reich", _open_panel.bind("hre"))]))
 	var used: int = game.diplo_used(me)
 	var dcap: int = game.diplo_cap(me)
@@ -4378,6 +4384,7 @@ func _panel_navy() -> void:
 	if lim <= 0.0:
 		side_box.add_child(_lbl("Dein Reich hat keine Küste: keine Flotte möglich.", 16))
 		return
+	side_box.add_child(CouncilScreen.strip(self, game, n, ["navy"]))
 	side_box.add_child(_lbl("Schiffe beherrschen im Krieg die Meere an deinen Küsten. Mit %.1f-facher Überzahl sperrst du dem Feind die Überfahrten und blockierst seine Küsten (weniger Einkommen, schnellere Belagerungen)." % float(game.bal.sea_control_ratio), 15, Color(0.75, 0.8, 0.88)))
 	var where := []
 	var pres: Dictionary = Naval.presence(game, me)
@@ -4563,6 +4570,7 @@ func _panel_sea(sea: String) -> void:
 func _panel_wars() -> void:
 	var me: String = game.player
 	side_title.text = "⚔️ Kriege"
+	side_box.add_child(CouncilScreen.strip(self, game, game.nations[me], ["war", "army"]))
 	var ws_list: Array = game.wars_of(me)
 	if ws_list.is_empty():
 		side_box.add_child(_lbl("Du bist im Frieden. 🕊️"))

@@ -150,6 +150,8 @@ static func hire(g, tag: String, id: String, idx: int) -> String:
 	n.gov.cpool[id].c.remove_at(idx)
 	if n.gov.cpool[id].c.is_empty():
 		n.gov.cpool.erase(id)
+	if id == "construction" and tag == g.player:  # a new master builder switches autobuild on; a replacement keeps its state
+		set_autobuild(g, n, true if old.is_empty() else bool(n.autobuild))
 	g.govt.refresh(n)
 	return ""
 
@@ -249,6 +251,8 @@ static func default_opts(g, id: String) -> Dictionary:
 
 
 static func opt(g, n, id: String, key: String):
+	if id == "construction" and key == "reserve":
+		return n.autobuild_reserve  # one value shared with the economy panel's "Mindestkasse"
 	var m := member(n, id)
 	var o: Dictionary = m.get("opt", {})
 	if o.has(key):
@@ -258,6 +262,8 @@ static func opt(g, n, id: String, key: String):
 
 static func auto_on(n, id: String) -> bool:
 	var m := member(n, id)
+	if id == "construction":  # the master builder's switch IS the economy panel's autobuild switch
+		return not m.is_empty() and bool(n.autobuild)
 	return not m.is_empty() and bool(m.get("auto", false))
 
 
@@ -267,8 +273,27 @@ static func set_auto(g, tag: String, id: String, on: bool) -> String:
 		return "Erst jemanden in den Rat berufen."
 	members(n)[id].auto = on
 	if id == "construction":
-		n.autobuild = on
+		set_autobuild(g, n, on)
 	return ""
+
+
+## Autobuild on/off for the player: the economy panel and the master builder's seat share this one switch.
+static func set_autobuild(g, n, on: bool) -> void:
+	n.autobuild = on
+	var m := member(n, "construction")
+	if not m.is_empty():
+		members(n)["construction"].auto = on
+	if on:
+		g.Economy.autobuild(g, n)
+
+
+## Minimum treasury for autobuild: one value for the economy panel and the master builder's seat.
+static func set_reserve(n, v: float) -> void:
+	n.autobuild_reserve = clampf(v, 0.0, 5000.0)
+	if not member(n, "construction").is_empty():
+		if not members(n)["construction"].has("opt"):
+			members(n)["construction"].opt = {}
+		members(n)["construction"].opt["reserve"] = n.autobuild_reserve
 
 
 ## Cycles the option to the next allowed value (UI chip).
@@ -282,11 +307,17 @@ static func cycle_opt(g, tag: String, id: String, key: String) -> String:
 	var vals: Array = d.values
 	var i: int = vals.find(opt(g, n, id, key))
 	var v = vals[(i + 1) % vals.size()]
+	if id == "construction" and key == "reserve":  # the shared value may sit between presets (±50 steps): next preset above it
+		v = vals[0]
+		for x in vals:
+			if float(x) > n.autobuild_reserve:
+				v = x
+				break
+		set_reserve(n, float(v))
+		return ""
 	if not members(n)[id].has("opt"):
 		members(n)[id].opt = {}
 	members(n)[id].opt[key] = v
-	if id == "construction" and key == "reserve":
-		n.autobuild_reserve = float(v)
 	return ""
 
 
@@ -337,8 +368,6 @@ static func monthly(g, n) -> void:
 		_auto_trade(g, n)
 	if auto_on(n, "education"):
 		_auto_education(g, n)
-	if not member(n, "construction").is_empty():
-		n.autobuild = auto_on(n, "construction")
 
 
 ## Extra autobuild projects per month from the construction seat (level 2+: one more each level).
