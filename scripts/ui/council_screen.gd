@@ -47,6 +47,65 @@ func build(g, n) -> void:
 				m.side_box.add_child(_seat_card(g, n, s))
 
 
+## Compact advisor card(s) for a task panel (economy, court, army, navy, diplomacy): who holds the council seat,
+## its level, the automation switch and the main limit, or a "Berufen" button when the seat is empty. `ids` are
+## seat ids.
+static func strip(m, g, n, ids: Array) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	if g == null or g.govt.council_cfg.is_empty():
+		return box
+	var me: String = n.tag
+	for id in ids:
+		var s: Dictionary = Council.seat_def(g, id)
+		if s.is_empty():
+			continue
+		var mem: Dictionary = Council.member(n, id)
+		var pc := PanelContainer.new()
+		pc.add_theme_stylebox_override("panel", UiTheme.card("" if mem.is_empty() else "good", 6))
+		pc.mouse_filter = Control.MOUSE_FILTER_STOP
+		pc.tooltip_text = "%s\n🤖 %s: %s" % [s.text, s.auto.title, s.auto.text]
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 6)
+		pc.add_child(h)
+		var txt := ""
+		if mem.is_empty():
+			txt = "%s %s: leer · 🤖 %s" % [s.icon, Council.seat_name(g, n, id), s.auto.title]
+		else:
+			var on := Council.auto_on(n, id)
+			txt = "%s %s %s · Stufe %d · 🤖 %s" % [s.icon, Council.seat_name(g, n, id), mem.name, int(mem.skill), "an" if on else "aus"]
+			var lim := ""
+			for key in s.get("options", {}):
+				if key == "reserve" and on:
+					lim = " · Rest ≥ %s" % Council.opt_text(g, id, key, Council.opt(g, n, id, key))
+			txt += lim
+		var l: Label = m._lbl(txt, 14, Color(0.85, 0.88, 0.95))
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.custom_minimum_size.x = 0
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		h.add_child(l)
+		if not mem.is_empty():
+			var on2 := Council.auto_on(n, id)
+			var tb: Button = m._btn("🤖 " + ("an" if on2 else "aus"), func():
+				m._act(Council.set_auto(g, me, id, not on2)), "%s: %s" % [s.auto.title, s.auto.text])
+			tb.add_theme_font_size_override("font_size", 14)
+			tb.size_flags_horizontal = Control.SIZE_SHRINK_END
+			if on2:
+				tb.add_theme_color_override("font_color", UiTheme.GOLD)
+			h.add_child(tb)
+		var ob: Button = m._btn("👥" if not mem.is_empty() else "Berufen", func():
+			m.gov_screen.tab = "rat"
+			if m.panel_mode == "government":
+				m._refresh()
+			else:
+				m._open_panel("government"), "Im Rat Einstellungen ändern" if not mem.is_empty() else "Im Rat jemanden berufen")
+		ob.add_theme_font_size_override("font_size", 14)
+		ob.size_flags_horizontal = Control.SIZE_SHRINK_END
+		h.add_child(ob)
+		box.add_child(pc)
+	return box
+
+
 func _regime(g, n) -> void:
 	var k := Regime.kind(g, n)
 	var txt := ""
