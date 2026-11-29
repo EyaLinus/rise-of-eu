@@ -168,6 +168,7 @@ func _build_court(g, gv, me: String, n) -> void:
 		if g.POWERS.any(func(k): return gv.educate_block(g, me, k) == ""):
 			card.get_child(0).get_child(1).add_theme_color_override("font_color", UiTheme.GOLD)
 		m.side_box.add_child(card)
+	m.side_box.add_child(CouncilScreen.strip(m, g, n, ["education"]))
 	_section("🎓 Berater (%d/%d)" % [n.gov.advisors.size(), gv.advisor_slots(g, n)],
 			"Kosten %d Punkte der jeweiligen Art. Historische Persönlichkeiten dienen nur zu ihren Lebzeiten." % gv.advisor_cost(g, n, ""))
 	for id in n.gov.advisors:
