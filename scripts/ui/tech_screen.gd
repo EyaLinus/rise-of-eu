@@ -322,13 +322,11 @@ func _cell(g, me: String, t: Dictionary, special: bool) -> Button:
 		kind = "good"
 	elif reason == "" and ready:
 		kind = "gold"
-	if special and not done:
-		kind = "gold"
 	_style(b, kind, reason != "" and not done)
 	return b
 
 
-## Tech tile frame: green when researched, gold when affordable (or a national tech), dimmed when locked.
+## Tech tile frame: green when researched, gold only when researchable right now (open and affordable), dimmed when locked.
 func _style(b: Button, kind: String, locked: bool) -> void:
 	for st in ["normal", "hover", "pressed"]:
 		var s: StyleBox = UiTheme.card(kind, 6)

@@ -160,16 +160,40 @@ func _build_budget(g, gv, n) -> void:
 			lines.append("%s\t%+d" % [e[0], int(e[1])])
 	var head: Label = m._lbl("🎯 Budgetpunkte: %d von %d verteilt%s" % [used, tot, (" · %d frei" % (tot - used)) if tot > used else ""], 18,
 			Color(0.6, 0.9, 0.6) if tot > used else Color(0.95, 0.85, 0.55))
-	head.tooltip_text = "🎯 Budgetpunkte %d\n%s\nHöhere Steuern, ein höherer Rang und Verwaltungs-Technologie bringen mehr Punkte." % [tot, "\n".join(lines)]
+	head.tooltip_text = "🎯 Budgetpunkte %d\n%s\nHöhere Steuern, ein höherer Rang und Verwaltungs-Technologie bringen mehr Punkte, zwei weitere lassen sich kaufen." % [tot, "\n".join(lines)]
 	head.mouse_filter = Control.MOUSE_FILTER_STOP
 	m.side_box.add_child(head)
 	m.side_box.add_child(m._lbl("Steuern füllen den Topf, die Posten teilen ihn sich. Der erste Punkt eines Postens wirkt voll, jeder weitere weniger (100 / 80 / 60 / 40 %). Breit verteilen lohnt sich, Spezialisieren kostet.", 14, Color(0.65, 0.68, 0.75)))
+	m.side_box.add_child(_buy_card(g, gv, n))
 	m.side_box.add_child(_tax_card(gv.budget_by_id["steuern"]))
 	for b in gv.posts():
 		m.side_box.add_child(_post_card(b))
 	var c: float = gv.budget_cost(g, n)
 	m.side_box.add_child(m._lbl("Haushalt gesamt (mit Rat): %s %+.2f Gold pro Monat" % [Icons.emoji("gold"), -c], 15,
 			Color(0.95, 0.6, 0.55) if c > 0.0 else Color(0.6, 0.9, 0.6)))
+
+
+## Buy permanent extra points with administrative power and gold (limited, every one costs more).
+func _buy_card(g, gv, n) -> Control:
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", UiTheme.card(""))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 3)
+	pc.add_child(v)
+	var have: int = gv.budget_bought(n)
+	var mx: int = gv.budget_buy_max()
+	v.add_child(m._lbl("🎯 Zusatzpunkte kaufen: %d von %d" % [have, mx], 17))
+	if have >= mx:
+		v.add_child(m._lbl("Alle Zusatzpunkte gekauft. Mehr Punkte kommen mit Rang, Verwaltungs-Technologie und Boni.", 14, Color(0.65, 0.68, 0.75)))
+		return pc
+	var c: Array = gv.budget_buy_cost(g, n)
+	var why: String = gv.budget_buy_block(g, g.player)
+	var bt: Button = m._btn("+1 🎯 für %d %s und %d %s" % [c[0], Icons.emoji("adm"), c[1], Icons.emoji("gold")], func():
+		gv.budget_buy(g, g.player)
+		m._refresh(), "Dauerhaft ein Budgetpunkt mehr. Der nächste kostet mehr." + (("\n❌ " + why) if why != "" else ""), why != "")
+	bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(bt)
+	return pc
 
 
 func _set_budget(id: String, step: int) -> void:

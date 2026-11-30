@@ -841,6 +841,8 @@ func budget_points_parts(n) -> Array:
 	var extra: int = int(round(n.modv("budget_points")))
 	if extra != 0:
 		parts.append(["Boni", extra])
+	if budget_bought(n) > 0:
+		parts.append(["Gekaufte Punkte", budget_bought(n)])
 	var tot := 0
 	for e in parts:
 		tot += int(e[1])
@@ -849,6 +851,50 @@ func budget_points_parts(n) -> Array:
 
 func budget_points(n) -> int:
 	return int(budget_points_parts(n)[0])
+
+
+## Permanent extra points bought with administrative power and gold (n.gov.budget_bought).
+func budget_bought(n) -> int:
+	return int(n.gov.get("budget_bought", 0))
+
+
+## At most buy_max points, so power and gold can only top the pool up, never replace rank and techs.
+func budget_buy_max() -> int:
+	return int(cfg.get("budget_points", {}).get("buy_max", 2))
+
+
+## [administrative power, gold] of the next bought point; every one costs more, scaling with tech and income.
+func budget_buy_cost(g, n) -> Array:
+	var bp: Dictionary = cfg.get("budget_points", {})
+	var k: int = budget_bought(n)
+	var mana: float = round(g.tech_cost(n.tag, "adm") * float(bp.get("buy_mana", 1.0)) * (1.0 + 0.5 * k))
+	var gold: float = round(maxf(float(bp.get("buy_gold_min", 60)), n.income * float(bp.get("buy_gold_months", 6)) * (1.0 + 0.5 * k)))
+	return [mana, gold]
+
+
+func budget_buy_block(g, tag: String) -> String:
+	var n = g.nations[tag]
+	if budget_bought(n) >= budget_buy_max():
+		return "Höchstens %d gekaufte Punkte." % budget_buy_max()
+	var c: Array = budget_buy_cost(g, n)
+	if n.adm < c[0]:
+		return "Zu wenig Verwaltungspunkte (%d benötigt)." % c[0]
+	if n.gold < c[1]:
+		return "Zu wenig Gold (%d benötigt)." % c[1]
+	return ""
+
+
+func budget_buy(g, tag: String) -> String:
+	var err: String = budget_buy_block(g, tag)
+	if err != "":
+		return err
+	var n = g.nations[tag]
+	var c: Array = budget_buy_cost(g, n)
+	n.adm -= c[0]
+	n.gold -= c[1]
+	n.gov["budget_bought"] = budget_bought(n) + 1
+	_changed(g, n)
+	return ""
 
 
 func budget_used(n) -> int:
