@@ -18,7 +18,7 @@ func _init() -> void:
 	for t in [
 		"test_data_references", "test_map_geometry", "test_map_connected", "test_events_shape",
 		"test_develop_and_tech", "test_recruit_limits", "test_war_and_peace", "test_vassal_and_annex", "test_unrest_and_revolt", "test_hre_election", "test_alliance_joins_war", "test_protector_defends_small_state",
-		"test_economy_goods_and_trade", "test_buildings", "test_autobuild", "test_army_power", "test_road_march", "test_power_actions", "test_building_gain", "test_marriage", "test_generals", "test_peace_offer_cooldown", "test_mercenaries", "test_trade_pacts", "test_loans_and_shocks", "test_harbor", "test_army_stances", "test_progression", "test_stability", "test_coalition_forms", "test_inherit", "test_inherit_never_takes_player", "test_save_roundtrip",
+		"test_economy_goods_and_trade", "test_buildings", "test_autobuild", "test_army_power", "test_road_march", "test_power_actions", "test_building_gain", "test_marriage", "test_generals", "test_peace_offer_cooldown", "test_mercenaries", "test_trade_pacts", "test_loans_and_shocks", "test_harbor", "test_army_stances", "test_progression", "test_stability", "test_coalition_forms", "test_inherit", "test_inherit_never_takes_player", "test_save_roundtrip", "test_save_job",
 		"test_separate_peace", "test_tired_ai_seeks_peace", "test_ai_marriage_and_generals", "test_ai_access_and_guarantee", "test_income_bonus_and_army_cost",
 		"test_difficulty",
 		"test_march_time_and_terrain", "test_interception", "test_battle_rounds",
@@ -2043,6 +2043,28 @@ func test_save_roundtrip() -> void:
 		g2.tick()
 	# JSON keeps ~15 significant digits, so allow tiny float drift
 	check(g.month == g2.month and absf(g.nations.ENG.gold - g2.nations.ENG.gold) < 1.0, "game continues identically after load")
+
+
+## The yearly autosave snapshot in parts (save_begin/save_step) is the same save as to_dict, and it owns
+## its data: the game going on afterwards does not change it (a writer thread turns it into text).
+func test_save_job() -> void:
+	var g = new_game("ENG", 3)
+	for i in 14:
+		g.tick()
+	var job: Dictionary = g.save_begin()
+	var parts := 0
+	while g.save_step(job):
+		parts += 1
+	check(parts > 3, "save job runs in several parts")
+	var text := JSON.stringify(job.d)
+	check(text == JSON.stringify(g.to_dict()), "save job gives the same save as to_dict")
+	for i in 3:
+		g.tick()
+	g.nations.ENG.mods["save_job_probe"] = 1.0
+	g.provinces[g.nations.ENG.capital].buildings["save_job_probe"] = 1
+	check(JSON.stringify(job.d) == text, "save job data is not shared with the running game")
+	g.nations.ENG.mods.erase("save_job_probe")
+	g.provinces[g.nations.ENG.capital].buildings.erase("save_job_probe")
 
 
 func _overseas_count() -> int:

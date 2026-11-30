@@ -1347,6 +1347,10 @@ func _place_toast() -> void:
 
 func _process(delta: float) -> void:
 	_check_long_press()
+	if _badges_due:
+		_badges_due = false
+		if game != null and game.nations.has(game.player):
+			_update_badges()
 	debug_screen.process()
 	if toast_time > 0.0:
 		_place_toast()
@@ -1674,7 +1678,12 @@ func _update_top() -> void:
 	top_slots.ae.tooltip_text = "😠 Aggressive Expansion\nJetzt\t%d\nPro Monat\t−%.2f\nPro Jahr\t−%.1f\nKoalitionsgrenze\t%d\nSinkt langsam, schneller mit Diplomatie-Technik.\nHohe Werte machen Nachbarn feindlich." % [n.ae, game.ae_decay_monthly(n), game.ae_decay_monthly(n) * 12.0, int(game.coalition_threshold(game.player))]
 	speed_label.text = "⏸" if speed == 0 else ("½▶" if speed == 1 else ("⚔️▶" if speed > NORMAL_SPEED and _battle_slowdown() else "▶".repeat(speed - 1)))
 	_fit_top()
-	_update_badges()
+	# tab badges and the alert bar (~7 ms, mostly the advice checks) follow in the next frame, so they don't
+	# pile onto the month's last frame
+	_badges_due = true
+
+
+var _badges_due := false
 
 
 ## Stability plaque: value, level icon (4 variants) and a tooltip that explains where it is heading.

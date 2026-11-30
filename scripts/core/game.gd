@@ -1076,11 +1076,16 @@ func play_on() -> bool:
 
 
 func _update_cached(n: Nation) -> void:
-	n.dev_total = nation_dev(n.tag)
 	Economy.refresh_building_bonus(self, n)
+	# nation_dev and Economy.local_manpower in one pass (every realm, every month)
+	var dev := 0
 	var mp := 0.0
+	var mpd := float(bal.manpower_per_dev)
 	for pid in provinces_of(n.tag):
-		mp += Economy.local_manpower(self, provinces[pid])
+		var p: Province = provinces[pid]
+		dev += p.dev
+		mp += p.dev * mpd * (1.0 + p.loc.get("manpower", 0.0))
+	n.dev_total = dev
 	n.max_manpower = 3.0 + mp * (1.0 + mod(n, "manpower"))
 
 

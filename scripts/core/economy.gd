@@ -562,14 +562,39 @@ static func markets_add(g, st: Dictionary, from: int, to: int) -> void:
 	var c: Dictionary = st.c
 	var nms: Dictionary = st.nms
 	var tvm := float(g.bal.trade_value_mult)
+	# production_value, Trade.value_mult and province_trade_power inlined with the same arithmetic
+	# (this loop runs over every province every month)
+	var ppd := float(g.bal.production_per_dev)
+	var mcp := float(g.bal.market_center_power)
+	var ctm := float(g.bal.colonial_trade_mult)
+	var prices: Dictionary = g.prices
+	var nw: PackedByteArray = g.nw_mask
+	var nws: int = nw.size()
+	var NATIVE: String = g.Colonial.NATIVE
 	for i in range(from, mini(to, g.provinces.size())):
 		var p = g.provinces[i]
 		var e: Dictionary = c[p.market]
-		if not nms.has(p.owner):
-			nms[p.owner] = nation_mods(g, g.nations[p.owner])
-		e.value += production_value(g, p, nms[p.owner]) * tvm * g.Trade.value_mult(g, p)
-		if p.controller == p.owner and g.nations[p.owner].alive:  # uncolonized native land holds no trade power
-			e.power[p.owner] = e.power.get(p.owner, 0.0) + province_trade_power(g, p)
+		var owner: String = p.owner
+		var nm: Dictionary
+		if nms.has(owner):
+			nm = nms[owner]
+		else:
+			nm = nation_mods(g, g.nations[owner])
+			nms[owner] = nm
+		var gk: String = "goods_" + p.good
+		if not nm.has(gk):
+			nm[gk] = g.mod(g.nations[owner], gk)
+		var loc: Dictionary = p.loc
+		var m: float = 1.0 + loc.get("production", 0.0) + nm.production + nm[gk] + nm.income
+		var vm := 1.0
+		if p.id < nws and nw[p.id] == 1 and owner != NATIVE and not g.nation_data_native.has(owner):
+			vm = ctm
+		e.value += p.dev * ppd * maxf(0.1, m) * float(prices[p.good]) * tvm * vm
+		if p.controller == owner and g.nations[owner].alive:  # uncolonized native land holds no trade power
+			var tp: float = p.dev * (1.0 + loc.get("trade_power", 0.0)) + loc.get("trade_flat", 0.0)
+			if p.market == p.id:
+				tp *= mcp
+			e.power[owner] = e.power.get(owner, 0.0) + tp
 
 
 static func markets_finish(g, st: Dictionary) -> void:
