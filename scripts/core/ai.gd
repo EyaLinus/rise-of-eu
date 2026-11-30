@@ -342,6 +342,12 @@ func _diplomacy(g, n) -> void:
 	for ally in n.allies.duplicate():
 		if g.get_rel(tag, ally) < -30.0:
 			g.break_alliance(tag, ally)
+		elif not g.is_at_war(tag) and not desired_held(g, tag, ally).is_empty():
+			# the time has come for a historical goal: the alliance with its holder lapses quietly
+			n.allies.erase(ally)
+			g.nations[ally].allies.erase(tag)
+			if ally == g.player:
+				g.log_msg("📜 %s lässt das Bündnis mit dir auslaufen: es beansprucht dein Land." % n.name, [tag, ally])
 	if g.diplo_over(tag) > 0 and not n.allies.is_empty() and not g.is_at_war(tag):
 		# over the diplomatic capacity: let the least useful alliance lapse (quietly, no relation hit)
 		var weakest: String = n.allies[0]
@@ -363,7 +369,7 @@ func _diplomacy(g, n) -> void:
 		var o = g.nations[t]
 		if not o.alive or g.is_allied(tag, t) or g.at_war(tag, t) or t == g.player or o.overlord != "":
 			continue
-		if g.has_claim_on(tag, t) or g.has_claim_on(t, tag):
+		if g.has_claim_on(tag, t) or g.has_claim_on(t, tag) or not desired_held(g, tag, t).is_empty():
 			continue
 		var s: float = g.get_rel(tag, t) + g.strength(t) * 0.5
 		if s > best_score:
@@ -504,6 +510,8 @@ func accepts_alliance(g, target: String, from: String) -> bool:
 		return false
 	if t.rivals.has(from) or g.nations[from].rivals.has(target):
 		return false
+	if not desired_held(g, target, from).is_empty() or not desired_held(g, from, target).is_empty():
+		return false  # no alliance with the realm one wants to swallow (or that wants to swallow us)
 	var s: float = g.get_rel(target, from)
 	var my_str: float = g.strength(target)
 	for nb in g.neighbors_of(target):

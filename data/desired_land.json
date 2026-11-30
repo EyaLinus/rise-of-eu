@@ -29,13 +29,8 @@
     {"tags": ["SCO", "IRE"], "from": 1500}
   ],
   "HAB": [
-    {"provinces": ["pressburg", "croatia", "slavonia"], "from": 1444},
     {"tags": ["BUR"], "from": 1477},
     {"tags": ["HUN", "BOH", "NED"], "from": 1520}
-  ],
-  "BOH": [
-    {"provinces": ["pressburg", "wien", "linz", "dresden", "leipzig"], "from": 1444},
-    {"tags": ["BRA", "SAX"], "from": 1470}
   ],
   "NAP": [
     {"provinces": ["sicily", "sardinia", "rome", "ancona", "albania"], "from": 1444}
