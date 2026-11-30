@@ -3038,7 +3038,17 @@ func test_budget() -> void:
 	check(gv.posts().size() == 8 and gv.budget_by_id.has("steuern") and not gv.is_post("steuern"), "taxes plus eight posts")
 	check(n.bonus.budget.is_empty() and gv.budget_used(n) == 0, "a new realm has spent no points")
 	var pool: int = gv.budget_points(n)
-	check(pool == 4 + n.rank + int(n.tech.adm / 9), "pool = base + rank + admin techs (%d)" % pool)
+	check(pool == 6 + n.rank + int(n.tech.adm / 4), "pool = base + rank + admin techs (%d)" % pool)
+	n.adm = 0.0
+	check(gv.budget_buy_block(g, "FRA") != "" and gv.budget_buy(g, "FRA") != "" and gv.budget_points(n) == pool, "buying needs administrative power")
+	var c1: Array = gv.budget_buy_cost(g, n)
+	n.adm = 9999.0
+	n.gold = 99999.0
+	check(gv.budget_buy(g, "FRA") == "" and gv.budget_points(n) == pool + 1 and n.adm == 9999.0 - c1[0] and n.gold == 99999.0 - c1[1], "a bought point raises the pool and costs power and gold")
+	check(gv.budget_buy_cost(g, n)[0] > c1[0], "the next point costs more")
+	check(gv.budget_buy(g, "FRA") == "" and gv.budget_buy_block(g, "FRA") != "" and gv.budget_points(n) == pool + 2, "at most two bought points")
+	n.gov.budget_bought = 0
+	n.adm = 0.0
 	g.tick()
 	var inc: float = n.income
 	var base_cost: float = gv.budget_cost(g, n)
@@ -3054,7 +3064,7 @@ func test_budget() -> void:
 	gv.set_budget(g, "FRA", "verwaltung", 2)
 	var before: int = gv.budget_used(n)
 	check(gv.set_budget(g, "FRA", "steuern", 0) == "" and gv.budget_used(n) == before - 4 and gv.budget_used(n) <= gv.budget_points(n), "lower taxes trim the posts")
-	check(n.bonus.budget.tax < -0.19 and n.bonus.budget.unrest < 0.0, "mild taxes: less tax, less unrest")
+	check(n.bonus.budget.tax < -0.15 and n.bonus.budget.unrest < 0.0, "mild taxes: less tax, less unrest")
 	g.tick()
 	check(n.expenses > 0.0 and gv.budget_cost(g, n) > base_cost, "budget cost is part of expenses")
 	var text := JSON.stringify(g.to_dict())

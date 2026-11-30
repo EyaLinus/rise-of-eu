@@ -522,10 +522,14 @@
  ],
  "budget_default": 2,
  "budget_points": {
-  "base": 4,
+  "base": 6,
   "per_rank": 1,
-  "per_adm_tech": 9,
-  "max_per_post": 4
+  "per_adm_tech": 4,
+  "max_per_post": 4,
+  "buy_max": 2,
+  "buy_mana": 1.0,
+  "buy_gold_min": 60,
+  "buy_gold_months": 6
  },
  "budget_curve": [
   1.0,

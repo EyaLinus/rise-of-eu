@@ -1,0 +1,2 @@
+- **Mehr Budgetpunkte:** Grundstock 4 → 6 und +1 Punkt pro 4 (statt 9) Verwaltungs-Technologien, dazu im Haushalts-Tab bis zu 2 dauerhafte Zusatzpunkte kaufbar (Verwaltungspunkte + Gold, der zweite teurer).
+- **Tech-Rahmen:** Nationale Technologien hatten immer einen goldenen Rahmen, auch ohne genug Punkte oder vor ihrer Zeit. Gold heißt jetzt nur noch: jetzt erforschbar und bezahlbar.
