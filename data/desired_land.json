@@ -1,0 +1,98 @@
+{
+  "_doc": "Historical expansion goals of AI realms ('desired land'). Per tag a list of goals: 'tags' = every province those realms own at the start, 'provinces' = province keys, 'from' = first year the goal drives the AI. The AI fabricates claims there, declares war on the holders more readily and prefers these provinces in peace deals. Player realms ignore it.",
+  "TUR": [
+    {"tags": ["BYZ", "SER", "BOS", "ALB", "KAR", "CND", "DUL", "AKK"], "from": 1444},
+    {"tags": ["WAL", "MOL", "CRI"], "provinces": ["morea", "dalmatia"], "from": 1460},
+    {"tags": ["MAM", "HJZ"], "from": 1500},
+    {"tags": ["HUN"], "provinces": ["erzurum", "van", "mosul", "baghdad", "basra", "kirkuk", "tbilisi"], "from": 1515},
+    {"provinces": ["algiers", "tunis", "tripoli", "bejaia", "tihama", "sanaa", "aden"], "from": 1530}
+  ],
+  "RUS": [
+    {"tags": ["NOV", "RYA"], "from": 1444},
+    {"tags": ["PRM"], "provinces": ["smolensk", "chernigov", "bryansk", "kursk"], "from": 1470},
+    {"tags": ["KAZ", "GHO", "NOG"], "from": 1530},
+    {"tags": ["SIB", "YUG"], "provinces": ["riga", "reval", "kiev"], "from": 1570}
+  ],
+  "SPA": [
+    {"tags": ["GRA", "NAV"], "from": 1444},
+    {"tags": ["ARA"], "from": 1470},
+    {"tags": ["NAP"], "provinces": ["oran", "bejaia", "tripoli", "milan"], "from": 1495},
+    {"tags": ["POR"], "from": 1575}
+  ],
+  "FRA": [
+    {"provinces": ["calais", "normandy", "bordeaux"], "from": 1444},
+    {"tags": ["BRI", "PRV"], "provinces": ["dijon", "picardy", "flanders"], "from": 1460},
+    {"tags": ["MLO", "SAV"], "provinces": ["genoa", "franchecomte", "luxembourg"], "from": 1494}
+  ],
+  "ENG": [
+    {"provinces": ["paris", "picardy", "anjou", "poitou", "brest"], "from": 1444},
+    {"tags": ["SCO", "IRE"], "from": 1500}
+  ],
+  "HAB": [
+    {"tags": ["BUR"], "from": 1477},
+    {"tags": ["HUN", "BOH", "NED"], "from": 1520}
+  ],
+  "NAP": [
+    {"provinces": ["sicily", "sardinia", "rome", "ancona", "albania"], "from": 1444}
+  ],
+  "BUR": [
+    {"tags": ["NED"], "provinces": ["champagne", "picardy"], "from": 1444}
+  ],
+  "POL": [
+    {"tags": ["TEU"], "from": 1450},
+    {"tags": ["MOL", "LIV"], "provinces": ["pomerania"], "from": 1490}
+  ],
+  "LIT": [
+    {"provinces": ["novgorod", "pskov", "tver", "ryazan", "moscow"], "from": 1444},
+    {"tags": ["CRI"], "from": 1480}
+  ],
+  "POR": [
+    {"provinces": ["tangier", "rif", "rabat", "marrakesh", "sous"], "from": 1444}
+  ],
+  "MOR": [
+    {"tags": ["TLE"], "from": 1450},
+    {"tags": ["SON"], "provinces": ["timbuktu", "djenne"], "from": 1580}
+  ],
+  "MAM": [
+    {"tags": ["HJZ", "DUL"], "provinces": ["tihama", "sanaa"], "from": 1444}
+  ],
+  "AKK": [
+    {"tags": ["QAR"], "from": 1444}
+  ],
+  "QAR": [
+    {"tags": ["AKK"], "from": 1444},
+    {"provinces": ["rey", "isfahan", "yazd", "fars", "kerman", "astarabad", "nishapur", "herat", "laristan", "hormuz"], "from": 1500}
+  ],
+  "TIM": [
+    {"tags": ["DLH"], "from": 1510},
+    {"tags": ["JNP", "MLW", "GUJ"], "from": 1550},
+    {"tags": ["BNG", "ORI"], "from": 1575}
+  ],
+  "SHY": [
+    {"provinces": ["bukhara", "samarkand", "khwarazm", "balkh", "tashkent", "ferghana", "khujand", "hissar", "maimana"], "from": 1490}
+  ],
+  "INC": [
+    {"tags": ["CHM"], "from": 1460}
+  ],
+  "AZT": [
+    {"tags": ["MAY"], "from": 1480}
+  ],
+  "MNG": [
+    {"tags": ["DAI"], "from": 1444}
+  ],
+  "JNP": [
+    {"tags": ["DLH"], "from": 1444}
+  ],
+  "BAH": [
+    {"provinces": ["goa", "vijayanagara", "penukonda", "honavar"], "from": 1444}
+  ],
+  "MAL": [
+    {"tags": ["SON"], "from": 1444}
+  ],
+  "ETH": [
+    {"tags": ["ADA"], "from": 1444}
+  ],
+  "DAN": [
+    {"provinces": ["reval", "riga", "mecklenburg", "pomerania"], "from": 1444}
+  ]
+}

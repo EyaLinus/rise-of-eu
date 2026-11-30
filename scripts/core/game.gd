@@ -449,6 +449,7 @@ func setup(data: Dictionary, seed_value: int, player_tag: String) -> void:
 			colonial_drive[tag] = float(data.nations[tag].colonial)
 	Colonial.setup(self, data)
 	Subjects.setup(self, data)
+	ai.setup_desire(self, data.get("desired_land", {}))
 	Progression.start_ranks(self)
 	for tag in order:
 		nations[tag].stability = float(bal.stab_start)

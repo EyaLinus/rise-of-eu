@@ -33,6 +33,7 @@ func _init() -> void:
 		"test_military_access",
 		"test_guarantee",
 		"test_rivals",
+		"test_desired_land",
 		"test_urban",
 		"test_city_tiers",
 		"test_manpower_overflow",
@@ -1240,6 +1241,36 @@ func test_guarantee() -> void:
 	g.nations[target].truces.erase("FRA")
 	g.declare_war("FRA", target)
 	check(not g.nations.FRA.guarantees.has(target), "attacking the protected state breaks the guarantee")
+
+
+## Historical expansion goals: Castile wants Granada now and Portugal only from 1575, the player never.
+func test_desired_land() -> void:
+	var g = new_game("", 5)
+	var granada: int = g.key_to_pid["granada"]
+	var lisbon: int = g.key_to_pid["lisbon"]
+	check(g.ai.desires(g, "SPA", granada), "Castile wants Granada from the start")
+	check(not g.ai.desires(g, "SPA", lisbon), "Portugal is no goal in 1444")
+	check(not g.ai.desires(g, "SPA", g.key_to_pid["toledo"]), "own land is no goal")
+	check(g.ai.desired_held(g, "SPA", "GRA").size() == g.provinces_of("GRA").size(), "all of Granada is wanted")
+	check(g.ai.desired_held(g, "TUR", "BYZ").has(g.key_to_pid["constantinople"]), "the Ottomans want Constantinople")
+	# claims on the border come first
+	g.nations.SPA.dip = 500.0
+	g.nations.SPA.claims.clear()  # (the start already gives Castile its Granada claims)
+	check(g.ai._desire_claim(g, g.nations.SPA, "GRA"), "Castile claims Granadan land")
+	var claimed := false
+	for pid in g.nations.SPA.claims:
+		claimed = claimed or g.provinces[pid].owner == "GRA"
+	check(claimed, "the claim lies in Granada")
+	# peace deals prefer the goal
+	g.nations.SPA.truces.erase("GRA")
+	g.nations.GRA.truces.erase("SPA")
+	check(g.declare_war("SPA", "GRA") == "", "war for Granada")
+	var w = g.wars[g.wars.size() - 1]
+	check(not g.ai.wants_vassal(g, w, true, 999.0), "Granada is conquered, not vassalized")
+	# the player's realm has no AI goals
+	var p = new_game("SPA", 5)
+	check(not p.ai.desires(p, "SPA", granada), "no desired land for the player")
+	check(p.ai.desires(p, "TUR", p.key_to_pid["constantinople"]), "AI realms keep theirs")
 
 
 func test_rivals() -> void:
