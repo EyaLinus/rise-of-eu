@@ -1067,7 +1067,8 @@ def build():
            "budget": BUDGET,
            "budget_default": 2,
            # pool = base + rank + adm techs / per_adm_tech + (tax step - 2); point k of a post gives curve[k-1] x effects
-           "budget_points": {"base": 4, "per_rank": 1, "per_adm_tech": 9, "max_per_post": 4},
+           "budget_points": {"base": 6, "per_rank": 1, "per_adm_tech": 4, "max_per_post": 4,
+                             "buy_max": 2, "buy_mana": 1.0, "buy_gold_min": 60, "buy_gold_months": 6},
            "budget_curve": [1.0, 0.8, 0.6, 0.4],
            "reforms": [{"id": i, "name": nm, "year": y, "text": FLAVOUR["r:" + i], "options": [{"id": oi, "name": on, "effects": oe, "text": ot}
                                                                 for oi, on, oe, ot in opts]} for i, nm, y, opts in REFORMS],

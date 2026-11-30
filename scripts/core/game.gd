@@ -450,6 +450,7 @@ func setup(data: Dictionary, seed_value: int, player_tag: String) -> void:
 			colonial_drive[tag] = float(data.nations[tag].colonial)
 	Colonial.setup(self, data)
 	Subjects.setup(self, data)
+	ai.setup_desire(self, data.get("desired_land", {}))
 	Progression.start_ranks(self)
 	for tag in order:
 		nations[tag].stability = float(bal.stab_start)
@@ -1077,11 +1078,16 @@ func play_on() -> bool:
 
 
 func _update_cached(n: Nation) -> void:
-	n.dev_total = nation_dev(n.tag)
 	Economy.refresh_building_bonus(self, n)
+	# nation_dev and Economy.local_manpower in one pass (every realm, every month)
+	var dev := 0
 	var mp := 0.0
+	var mpd := float(bal.manpower_per_dev)
 	for pid in provinces_of(n.tag):
-		mp += Economy.local_manpower(self, provinces[pid])
+		var p: Province = provinces[pid]
+		dev += p.dev
+		mp += p.dev * mpd * (1.0 + p.loc.get("manpower", 0.0))
+	n.dev_total = dev
 	n.max_manpower = 3.0 + mp * (1.0 + mod(n, "manpower"))
 
 
@@ -3847,31 +3853,102 @@ func complete_mission(tag: String, mission_id: String) -> String:
 # ---------------------------------------------------------------- save / load
 
 func to_dict() -> Dictionary:
-	var d := {"month": month, "player": player, "difficulty": difficulty, "rng_state": str(rng.state), "rng_seed": str(rng.seed),
+	var d := _sv_head()
+	d.provinces = _sv_provinces(0, provinces.size())
+	var ns := {}
+	for tag in order:
+		ns[tag] = _sv_nation(tag)
+	d.nations = ns
+	_sv_rest(d)
+	return d
+
+
+## The same save as to_dict, cut into parts of a few ms each for the yearly autosave: save_begin() gives
+## the job, save_step(job) runs one part (false once the job is done) and job.d is the save. Every part
+## deep-copies what it adds, so a writer thread can turn job.d into text while the game goes on.
+## The caller must not run months between the parts (a mixed save); player clicks in the few frames in
+## between are harmless.
+func save_begin() -> Dictionary:
+	var parts: Array[Callable] = [_sv_part_head]
+	for i in range(0, provinces.size(), 300):
+		parts.append(_sv_part_provinces.bind(i, mini(i + 300, provinces.size())))
+	parts.append(_sv_part_nations_begin)
+	for i in range(0, order.size(), 20):
+		parts.append(_sv_part_nations.bind(order.slice(i, i + 20)))
+	parts.append(_sv_part_rest)
+	return {"d": {}, "parts": parts, "i": 0}
+
+
+func save_step(job: Dictionary) -> bool:
+	if job.i >= job.parts.size():
+		return false
+	job.parts[job.i].call(job.d)
+	job.i += 1
+	return job.i < job.parts.size()
+
+
+func _sv_part_head(d: Dictionary) -> void:
+	var h := _sv_head().duplicate(true)
+	for k in h:
+		d[k] = h[k]
+	d.provinces = []
+
+
+func _sv_part_provinces(d: Dictionary, from: int, to: int) -> void:
+	d.provinces.append_array(_sv_provinces(from, to).duplicate(true))
+
+
+func _sv_part_nations_begin(d: Dictionary) -> void:
+	d.nations = {}
+
+
+func _sv_part_nations(d: Dictionary, tags: Array) -> void:
+	for tag in tags:
+		d.nations[tag] = _sv_nation(tag).duplicate(true)
+
+
+func _sv_part_rest(d: Dictionary) -> void:
+	var r := {}
+	_sv_rest(r)
+	r = r.duplicate(true)
+	for k in r:
+		d[k] = r[k]
+
+
+func _sv_head() -> Dictionary:
+	return {"month": month, "player": player, "difficulty": difficulty, "rng_state": str(rng.state), "rng_seed": str(rng.seed),
 			"next_army_id": next_army_id, "next_war_id": next_war_id, "pending_events": pending_events,
 			"pending_peace": pending_peace, "peace_offer_memo": peace_offer_memo, "log": log_lines, "stats": stats, "game_over": game_over, "endless": endless, "emperor": emperor,
 			"hre_authority": hre_authority, "hre_reforms": hre_reforms,
 			"history": history, "score_history": score_history, "chronicle": chronicle, "prices": prices, "prev_prices": prev_prices, "shocks": shocks, "goods_leader": goods_leader, "urban_start": urban_start, "found": found, "east": Trade.to_save(self), "landmarks": Landmarks.to_save(self)}
+
+
+func _sv_provinces(from: int, to: int) -> Array:
 	var ps := []
-	for p in provinces:
+	for i in range(from, to):
+		var p: Province = provinces[i]
 		ps.append([p.owner, p.controller, p.dev, p.core_months, p.siege, p.fort, p.prev_owner, p.suppress_months,
 				p.buildings, p.constructing, p.religion, p.convert_months, p.urban, p.urban_months, Colonial.province_save(p)])
-	d.provinces = ps
-	var ns := {}
-	for tag in order:
-		var n: Nation = nations[tag]
-		var cl := []
-		for pid in n.claims:
-			cl.append(pid)
-		ns[tag] = {"alive": n.alive, "capital": n.capital, "gold": n.gold, "adm": n.adm, "dip": n.dip,
-				"mil": n.mil, "ae": n.ae, "prestige": n.prestige, "manpower": n.manpower, "tech": n.tech,
-				"ruler": n.ruler, "ruler_name": n.ruler_name, "name_counts": n.name_counts, "mods": n.mods, "relations": n.relations, "allies": n.allies,
-				"truces": n.truces, "claims": cl, "flags": n.flags, "missions_done": n.missions_done,
-				"coalition": n.coalition, "overlord": n.overlord, "vassal_since": n.vassal_since, "we": n.we,
-				"merchants": n.merchants, "merchant_auto": n.merchant_auto, "army_stance": n.army_stance,
-				"autobuild": n.autobuild, "autobuild_reserve": n.autobuild_reserve, "loans": n.loans, "trade_pacts": n.trade_pacts, "marriages": n.marriages, "access": n.access.keys(), "guarantees": n.guarantees.keys(), "rivals": n.rivals, "power_proj": n.power_proj, "stability": n.stability, "rank": n.rank, "embargoes": n.embargoes, "templates": n.templates, "recruit_tmpl": n.recruit_tmpl, "religion": n.religion, "ships": snappedf(n.ships, 0.0001), "fleet_sea": n.fleet_sea, "fleet_mission": n.fleet_mission, "monuments": n.monuments.keys(), "monument_build": n.monument_build, "formed": n.formed, "tmods": n.tmods,
-				"techs": tree.to_save(n), "tech_queue": n.tech_queue, "gov": govt.to_save(n), "colonial": Colonial.nation_save(n), "age_picks": Ages.to_save(n), "subject": Subjects.nation_save(self, n)}
-	d.nations = ns
+	return ps
+
+
+func _sv_nation(tag: String) -> Dictionary:
+	var n: Nation = nations[tag]
+	var cl := []
+	for pid in n.claims:
+		cl.append(pid)
+	var e := {"alive": n.alive, "capital": n.capital, "gold": n.gold, "adm": n.adm, "dip": n.dip,
+			"mil": n.mil, "ae": n.ae, "prestige": n.prestige, "manpower": n.manpower, "tech": n.tech,
+			"ruler": n.ruler, "ruler_name": n.ruler_name, "name_counts": n.name_counts, "mods": n.mods, "relations": n.relations, "allies": n.allies,
+			"truces": n.truces, "claims": cl, "flags": n.flags, "missions_done": n.missions_done,
+			"coalition": n.coalition, "overlord": n.overlord, "vassal_since": n.vassal_since, "we": n.we,
+			"merchants": n.merchants, "merchant_auto": n.merchant_auto, "army_stance": n.army_stance,
+			"autobuild": n.autobuild, "autobuild_reserve": n.autobuild_reserve, "loans": n.loans, "trade_pacts": n.trade_pacts, "marriages": n.marriages, "access": n.access.keys(), "guarantees": n.guarantees.keys(), "rivals": n.rivals, "power_proj": n.power_proj, "stability": n.stability, "rank": n.rank, "embargoes": n.embargoes, "templates": n.templates, "recruit_tmpl": n.recruit_tmpl, "religion": n.religion, "ships": snappedf(n.ships, 0.0001), "fleet_sea": n.fleet_sea, "fleet_mission": n.fleet_mission, "monuments": n.monuments.keys(), "monument_build": n.monument_build, "formed": n.formed, "tmods": n.tmods,
+			"techs": tree.to_save(n), "tech_queue": n.tech_queue, "gov": govt.to_save(n), "colonial": Colonial.nation_save(n), "age_picks": Ages.to_save(n), "subject": Subjects.nation_save(self, n)}
+	return e
+
+
+func _sv_rest(d: Dictionary) -> void:
 	var ar := []
 	for a in armies:
 		ar.append(_army_save(a))
@@ -3886,7 +3963,6 @@ func to_dict() -> Dictionary:
 		ws.append({"id": w.id, "name": w.name, "attackers": w.attackers, "defenders": w.defenders,
 				"start": w.start, "battle_score": w.battle_score, "coalition": w.coalition, "goal": w.goal, "col": w.colonial})
 	d.wars = ws
-	return d
 
 
 func _army_save(a: Army) -> Dictionary:

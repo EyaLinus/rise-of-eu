@@ -344,20 +344,51 @@ func refresh_all() -> void:
 
 ## Monthly tick: armies and labels are redrawn, of the costly world layer (hundreds of polygons,
 ## borders, roads) only the pieces that show something new. Most months that is a handful of provinces.
+## Looking at all ~1200 pieces took ~10 ms (a phone: several frames) in the month's last frame, so the
+## pieces are checked TICK_CHUNK at a time over the next frames (_process); refresh() catches up at once.
 func refresh_after_tick() -> void:
-	_refresh_world(false)
+	if _world == null or game == null:
+		return
+	_build_mode_data()
+	_update_sight()
+	world_redraws = 0
+	_tick_next = 0
+	_refresh_tick_chunk()
 	queue_redraw()
+
+
+const TICK_CHUNK := 300  # world pieces looked at per frame after a month
+var _tick_next := -1  # next piece of a running refresh_after_tick, -1 = none
+
+
+func _refresh_tick_chunk() -> void:
+	if _tick_next < 0 or _world == null or game == null:
+		_tick_next = -1
+		return
+	var to := mini(_tick_next + TICK_CHUNK, _layers.size())
+	_refresh_layers(_tick_next, to, false)
+	_tick_next = to
+	if to >= _layers.size():
+		_tick_next = -1
+		_update_fog()
 
 
 func _refresh_world(force: bool) -> void:
 	if _world == null or game == null:
 		return
+	_tick_next = -1  # a full pass covers a running monthly one
 	_build_mode_data()
 	_update_sight()
+	world_redraws = 0
+	_refresh_layers(0, _layers.size(), force)
+	_update_fog()
+
+
+func _refresh_layers(from: int, to: int, force: bool) -> void:
 	var live := zoom
 	zoom = _wz  # the pieces are recorded at the world-layer zoom
-	world_redraws = 0
-	for l in _layers:
+	for i in range(from, to):
+		var l = _layers[i]
 		var content = _layer_content(l)
 		var sig := [_layer_zoom_key(l), content]
 		if force or l.sig == null or sig[1] != l.sig[1] or sig[0] != l.sig[0]:
@@ -367,7 +398,6 @@ func _refresh_world(force: bool) -> void:
 			l.queue_redraw()
 			world_redraws += 1
 	zoom = live
-	_update_fog()
 
 
 ## Zoom step: of the world layer only the pieces whose look depends on the zoom (line widths, level of
@@ -2083,6 +2113,8 @@ func _now() -> float:
 
 
 func _process(delta: float) -> void:
+	if _tick_next >= 0:
+		_refresh_tick_chunk()
 	if not _flashes.is_empty():
 		queue_redraw()
 	# sea-chart decorations flap, bob and spout: only their own small layer is redrawn, a few times a second

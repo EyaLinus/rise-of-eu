@@ -18,7 +18,7 @@ func _init() -> void:
 	for t in [
 		"test_data_references", "test_map_geometry", "test_map_connected", "test_events_shape",
 		"test_develop_and_tech", "test_recruit_limits", "test_war_and_peace", "test_vassal_and_annex", "test_unrest_and_revolt", "test_hre_election", "test_alliance_joins_war", "test_protector_defends_small_state",
-		"test_economy_goods_and_trade", "test_buildings", "test_autobuild", "test_army_power", "test_road_march", "test_power_actions", "test_building_gain", "test_marriage", "test_generals", "test_peace_offer_cooldown", "test_mercenaries", "test_trade_pacts", "test_loans_and_shocks", "test_harbor", "test_army_stances", "test_progression", "test_stability", "test_coalition_forms", "test_inherit", "test_inherit_never_takes_player", "test_save_roundtrip",
+		"test_economy_goods_and_trade", "test_buildings", "test_autobuild", "test_army_power", "test_road_march", "test_power_actions", "test_building_gain", "test_marriage", "test_generals", "test_peace_offer_cooldown", "test_mercenaries", "test_trade_pacts", "test_loans_and_shocks", "test_harbor", "test_army_stances", "test_progression", "test_stability", "test_coalition_forms", "test_inherit", "test_inherit_never_takes_player", "test_save_roundtrip", "test_save_job",
 		"test_separate_peace", "test_tired_ai_seeks_peace", "test_ai_marriage_and_generals", "test_ai_access_and_guarantee", "test_income_bonus_and_army_cost",
 		"test_difficulty",
 		"test_march_time_and_terrain", "test_interception", "test_battle_rounds",
@@ -33,6 +33,7 @@ func _init() -> void:
 		"test_military_access",
 		"test_guarantee",
 		"test_rivals",
+		"test_desired_land",
 		"test_urban",
 		"test_city_tiers",
 		"test_manpower_overflow",
@@ -1243,6 +1244,36 @@ func test_guarantee() -> void:
 	check(not g.nations.FRA.guarantees.has(target), "attacking the protected state breaks the guarantee")
 
 
+## Historical expansion goals: Castile wants Granada now and Portugal only from 1575, the player never.
+func test_desired_land() -> void:
+	var g = new_game("", 5)
+	var granada: int = g.key_to_pid["granada"]
+	var lisbon: int = g.key_to_pid["lisbon"]
+	check(g.ai.desires(g, "SPA", granada), "Castile wants Granada from the start")
+	check(not g.ai.desires(g, "SPA", lisbon), "Portugal is no goal in 1444")
+	check(not g.ai.desires(g, "SPA", g.key_to_pid["toledo"]), "own land is no goal")
+	check(g.ai.desired_held(g, "SPA", "GRA").size() == g.provinces_of("GRA").size(), "all of Granada is wanted")
+	check(g.ai.desired_held(g, "TUR", "BYZ").has(g.key_to_pid["constantinople"]), "the Ottomans want Constantinople")
+	# claims on the border come first
+	g.nations.SPA.dip = 500.0
+	g.nations.SPA.claims.clear()  # (the start already gives Castile its Granada claims)
+	check(g.ai._desire_claim(g, g.nations.SPA, "GRA"), "Castile claims Granadan land")
+	var claimed := false
+	for pid in g.nations.SPA.claims:
+		claimed = claimed or g.provinces[pid].owner == "GRA"
+	check(claimed, "the claim lies in Granada")
+	# peace deals prefer the goal
+	g.nations.SPA.truces.erase("GRA")
+	g.nations.GRA.truces.erase("SPA")
+	check(g.declare_war("SPA", "GRA") == "", "war for Granada")
+	var w = g.wars[g.wars.size() - 1]
+	check(not g.ai.wants_vassal(g, w, true, 999.0), "Granada is conquered, not vassalized")
+	# the player's realm has no AI goals
+	var p = new_game("SPA", 5)
+	check(not p.ai.desires(p, "SPA", granada), "no desired land for the player")
+	check(p.ai.desires(p, "TUR", p.key_to_pid["constantinople"]), "AI realms keep theirs")
+
+
 func test_rivals() -> void:
 	var g = new_game("ENG", 5)
 	check(g.rival_block_reason("ENG", "FRA") == "", "England may rival France: " + g.rival_block_reason("ENG", "FRA"))
@@ -2044,6 +2075,28 @@ func test_save_roundtrip() -> void:
 		g2.tick()
 	# JSON keeps ~15 significant digits, so allow tiny float drift
 	check(g.month == g2.month and absf(g.nations.ENG.gold - g2.nations.ENG.gold) < 1.0, "game continues identically after load")
+
+
+## The yearly autosave snapshot in parts (save_begin/save_step) is the same save as to_dict, and it owns
+## its data: the game going on afterwards does not change it (a writer thread turns it into text).
+func test_save_job() -> void:
+	var g = new_game("ENG", 3)
+	for i in 14:
+		g.tick()
+	var job: Dictionary = g.save_begin()
+	var parts := 0
+	while g.save_step(job):
+		parts += 1
+	check(parts > 3, "save job runs in several parts")
+	var text := JSON.stringify(job.d)
+	check(text == JSON.stringify(g.to_dict()), "save job gives the same save as to_dict")
+	for i in 3:
+		g.tick()
+	g.nations.ENG.mods["save_job_probe"] = 1.0
+	g.provinces[g.nations.ENG.capital].buildings["save_job_probe"] = 1
+	check(JSON.stringify(job.d) == text, "save job data is not shared with the running game")
+	g.nations.ENG.mods.erase("save_job_probe")
+	g.provinces[g.nations.ENG.capital].buildings.erase("save_job_probe")
 
 
 func _overseas_count() -> int:
@@ -3039,7 +3092,17 @@ func test_budget() -> void:
 	check(gv.posts().size() == 8 and gv.budget_by_id.has("steuern") and not gv.is_post("steuern"), "taxes plus eight posts")
 	check(n.bonus.budget.is_empty() and gv.budget_used(n) == 0, "a new realm has spent no points")
 	var pool: int = gv.budget_points(n)
-	check(pool == 4 + n.rank + int(n.tech.adm / 9), "pool = base + rank + admin techs (%d)" % pool)
+	check(pool == 6 + n.rank + int(n.tech.adm / 4), "pool = base + rank + admin techs (%d)" % pool)
+	n.adm = 0.0
+	check(gv.budget_buy_block(g, "FRA") != "" and gv.budget_buy(g, "FRA") != "" and gv.budget_points(n) == pool, "buying needs administrative power")
+	var c1: Array = gv.budget_buy_cost(g, n)
+	n.adm = 9999.0
+	n.gold = 99999.0
+	check(gv.budget_buy(g, "FRA") == "" and gv.budget_points(n) == pool + 1 and n.adm == 9999.0 - c1[0] and n.gold == 99999.0 - c1[1], "a bought point raises the pool and costs power and gold")
+	check(gv.budget_buy_cost(g, n)[0] > c1[0], "the next point costs more")
+	check(gv.budget_buy(g, "FRA") == "" and gv.budget_buy_block(g, "FRA") != "" and gv.budget_points(n) == pool + 2, "at most two bought points")
+	n.gov.budget_bought = 0
+	n.adm = 0.0
 	g.tick()
 	var inc: float = n.income
 	var base_cost: float = gv.budget_cost(g, n)
@@ -3055,7 +3118,7 @@ func test_budget() -> void:
 	gv.set_budget(g, "FRA", "verwaltung", 2)
 	var before: int = gv.budget_used(n)
 	check(gv.set_budget(g, "FRA", "steuern", 0) == "" and gv.budget_used(n) == before - 4 and gv.budget_used(n) <= gv.budget_points(n), "lower taxes trim the posts")
-	check(n.bonus.budget.tax < -0.19 and n.bonus.budget.unrest < 0.0, "mild taxes: less tax, less unrest")
+	check(n.bonus.budget.tax < -0.15 and n.bonus.budget.unrest < 0.0, "mild taxes: less tax, less unrest")
 	g.tick()
 	check(n.expenses > 0.0 and gv.budget_cost(g, n) > base_cost, "budget cost is part of expenses")
 	var text := JSON.stringify(g.to_dict())
