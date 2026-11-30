@@ -220,6 +220,7 @@ class War:
 	var battle_score: float = 0.0
 	var coalition: bool = false
 	var goal: int = -1
+	var colonial: bool = false  # casus belli "Kolonialkrieg" (Colonial.colonial_cb): overseas land weighs more
 
 
 var bal: Dictionary = {}
@@ -1780,8 +1781,9 @@ func is_attacker(w: War, tag: String) -> bool:
 
 ## War score from the attackers' point of view, -100..100.
 func warscore(w: War) -> float:
-	var occ_att := _occupation_pct(w.defenders, w.attackers)
-	var occ_def := _occupation_pct(w.attackers, w.defenders)
+	var ow: float = float(bal.colonial_war_weight) if w.colonial else 1.0
+	var occ_att := _occupation_pct(w.defenders, w.attackers, ow)
+	var occ_def := _occupation_pct(w.attackers, w.defenders, ow)
 	var cap_bonus := 0.0
 	if w.attackers.has(provinces[nations[w.defenders[0]].capital].controller):
 		cap_bonus += 10.0
@@ -1790,26 +1792,32 @@ func warscore(w: War) -> float:
 	return clampf(occ_att - occ_def + w.battle_score + cap_bonus, -100.0, 100.0)
 
 
-func _occupation_pct(owners: Array, occupiers: Array) -> float:
-	var total := 0
-	var occ := 0
+## `overseas_w`: weight of overseas provinces (colonial wars are about the colonies).
+func _occupation_pct(owners: Array, occupiers: Array, overseas_w: float = 1.0) -> float:
+	var total := 0.0
+	var occ := 0.0
 	for t in owners:
 		for pid in provinces_of(t):
 			var p: Province = provinces[pid]
-			total += p.dev
+			var d: float = p.dev * (overseas_w if overseas_w != 1.0 and Colonial.is_new_world(self, pid) else 1.0)
+			total += d
 			if occupiers.has(p.controller):
-				occ += p.dev
-	if total == 0:
+				occ += d
+	if total <= 0.0:
 		return 100.0
 	return 100.0 * occ / total
 
 
-func peace_cost(pids: Array) -> float:
+## War score price of `pids`; in a colonial war (`w`) overseas provinces cost bal.colonial_war_peace as much.
+func peace_cost(pids: Array, w: War = null) -> float:
 	var s := 0.0
+	var colonial: bool = w != null and w.colonial
 	for pid in pids:
 		var c: float = provinces[pid].dev * float(bal.peace_cost_per_dev)
 		if _is_capital(pid):
 			c *= float(bal.capital_peace_mult)
+		if colonial and Colonial.is_new_world(self, pid):
+			c *= float(bal.colonial_war_peace)
 		s += c
 	return s
 
@@ -1898,7 +1906,8 @@ func declare_war(att: String, def: String, coalition_members: Array = []) -> Str
 	if n.guarantees.has(def):
 		n.guarantees.erase(def)
 		log_msg("🛡️ %s bricht die Garantie für %s." % [n.name, nations[def].name], [att, def])
-	var has_cb := coalition_members.size() > 0 or has_claim_on(att, def) or n.rivals.has(def)
+	var colonial: bool = coalition_members.is_empty() and not has_claim_on(att, def) and Colonial.colonial_cb(self, att, def)
+	var has_cb := coalition_members.size() > 0 or has_claim_on(att, def) or n.rivals.has(def) or colonial
 	if not has_cb:
 		if n.dip < float(bal.nocb_war_dip):
 			return "Zu wenig Diplomatie für einen Krieg ohne Kriegsgrund."
@@ -1916,7 +1925,10 @@ func declare_war(att: String, def: String, coalition_members: Array = []) -> Str
 		fire_event(def, "dip_coalition")
 	else:
 		w.attackers = [att]
-		w.name = "%s-%s-Krieg" % [nations[att].name, nations[def].name]
+		w.colonial = colonial
+		w.name = ("Kolonialkrieg %s-%s" if colonial else "%s-%s-Krieg") % [nations[att].name, nations[def].name]
+		if colonial:
+			stats.colonial_wars = int(stats.get("colonial_wars", 0)) + 1
 	w.defenders = [def]
 	for ally in defenders_for(att, def):
 		if not w.attackers.has(ally) and not w.defenders.has(ally):
@@ -1996,6 +2008,17 @@ func receiver_of(pid: int, winners: Array) -> String:
 	return p.controller if winners.has(p.controller) and nations[p.controller].alive else winners[0]
 
 
+## The casus belli `att` has against `def`, for the UI: "" none, else its name.
+func cb_name(att: String, def: String) -> String:
+	if has_claim_on(att, def):
+		return "Anspruch"
+	if Colonial.colonial_cb(self, att, def):
+		return "Kolonialkrieg"
+	if nations[att].rivals.has(def):
+		return "Rivalität"
+	return ""
+
+
 func has_claim_on(tag: String, target: String) -> bool:
 	for pid in nations[tag].claims:
 		if provinces[pid].owner == target:
@@ -2029,6 +2052,8 @@ func make_peace(w: War, winner_att: bool, pids: Array, vassalize: bool = false) 
 			ae *= float(bal.capital_peace_mult)
 		if w.coalition:
 			ae *= 0.3
+		if w.colonial and Colonial.is_new_world(self, pid):
+			ae *= float(bal.colonial_war_ae)
 		n.ae += ae * ae_mult(to)
 		n.adm -= p.dev * float(bal.core_cost_per_dev)
 		n.prestige += p.dev * float(bal.prestige_per_dev_taken)
@@ -2055,6 +2080,10 @@ func make_peace(w: War, winner_att: bool, pids: Array, vassalize: bool = false) 
 		var pn: Nation = nations[player]
 		pn.ae = minf(pn.ae, maxf(ae_player_start, ae_player_start + float(bal.ae_peace_cap_player)))
 	stats.peace_deals += 1
+	if w.colonial and (not pids.is_empty() or new_vassal != ""):
+		var moved: Array = Colonial.colonial_peace(self, winners, losers)
+		if not moved.is_empty():
+			log_msg("🏕 %s übernimmt %d wachsende Kolonie%s der Besiegten." % [nations[lead].name, moved.size(), "n" if moved.size() > 1 else ""], winners + losers)
 	wars.erase(w)
 	if new_vassal != "":
 		_vassalize(lead, new_vassal, w.coalition)
@@ -3855,7 +3884,7 @@ func to_dict() -> Dictionary:
 	var ws := []
 	for w in wars:
 		ws.append({"id": w.id, "name": w.name, "attackers": w.attackers, "defenders": w.defenders,
-				"start": w.start, "battle_score": w.battle_score, "coalition": w.coalition, "goal": w.goal})
+				"start": w.start, "battle_score": w.battle_score, "coalition": w.coalition, "goal": w.goal, "col": w.colonial})
 	d.wars = ws
 	return d
 
@@ -4078,6 +4107,7 @@ func from_dict(d: Dictionary) -> void:
 		w.battle_score = float(e.battle_score)
 		w.coalition = e.coalition
 		w.goal = int(e.goal)
+		w.colonial = bool(e.get("col", false))
 		wars.append(w)
 	Warfare.load_save(self, d.get("battles", []))
 	_rebuild_owned()

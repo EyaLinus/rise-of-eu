@@ -3690,13 +3690,16 @@ func _new_world_section() -> void:
 	var n = game.nations[me]
 	if Colonial.is_native_realm(game, me):
 		return
-	var atlantic: bool = game.atlantic_tags.has(me)
+	var explorer: bool = Colonial.has_coast(game, me)
+	var need: int = Colonial.explore_tech_need(game, me)
 	if not _section("nat_newworld", "🧭 Neue Welt, Afrika und Ozeanien", true,
 			"Entdeckungsfahrten decken die Meere und Küsten Amerikas, Afrikas und Ozeaniens auf (Golf von Guinea, Südatlantik, Kap, Indischer Ozean, dann Ostindischer Ozean und die Meere um Australien), Siedler gründen dort Kolonien. Ab Diplomatie-Technologie %d." % int(game.bal.explore_dip_tech)):
 		return
 	var running: Array = Colonial.running_colonies(game, me)
 	var chips := [
-		_chip("🕊️ Technik %d/%d" % [n.tech.dip, int(game.bal.explore_dip_tech)], "Entdeckungsfahrten und Kolonien brauchen Diplomatie-Technologie %d." % int(game.bal.explore_dip_tech), "good" if Colonial.can_explore_tech(game, n) else "bad"),
+		_chip("🕊️ Technik %d/%d" % [n.tech.dip, need], "Siedler brauchen Diplomatie-Technologie %d, Entdeckungsfahrten %d.%s" % [int(game.bal.explore_dip_tech), need,
+				"" if game.atlantic_tags.has(me) else "\nDie Atlantikmächte (Küste am Atlantik, Ärmelkanal oder an der Nordsee) segeln %d Technologien früher los." % int(game.bal.explore_tech_late)],
+				"good" if Colonial.can_send_expedition(game, n) else ("" if Colonial.can_explore_tech(game, n) else "bad")),
 		_chip("🏕 Siedler %d/%d" % [running.size(), Colonial.colonists(game, n)], "So viele Kolonien können gleichzeitig wachsen.\n• 1 Grundstock\n• +1 je %d Diplomatie-Technologien (jetzt +%d)\n• +1 je %d fertige Kolonien, höchstens +2 (jetzt +%d)\n• +1 je angeworbene Siedlergruppe (jetzt +%d von %d)" % [
 				int(game.bal.dip_tech_per_colonist), int(n.tech.dip / int(game.bal.dip_tech_per_colonist)), int(game.bal.colonies_per_colonist), Colonial.colony_settlers(game, n),
 				Colonial.recruited(n), int(game.bal.recruit_colonist_max)]),
@@ -3716,8 +3719,8 @@ func _new_world_section() -> void:
 	var rw: String = Colonial.recruit_block_reason(game, me)
 	side_box.add_child(_btn("🏕 Siedler anwerben · %d 🕊️" % int(Colonial.recruit_cost(game, n)), func(): _act(Colonial.recruit_colonist(game, me), "🏕 Neue Siedler stehen bereit"),
 			"Diplomatie einsetzen: eine Siedlergruppe mehr, für immer (höchstens %d, jede weitere teurer)." % int(game.bal.recruit_colonist_max) + (("\n❌ " + rw) if rw != "" else ""), rw != ""))
-	if not atlantic:
-		side_box.add_child(_lbl("⛵ Entdeckungsfahrten brauchen eine Küste am Atlantik, Ärmelkanal oder an der Nordsee. Siedler gründen trotzdem Kolonien im Nachbarland der Ureinwohner und an bekannten Küsten.", 14, Color(0.8, 0.82, 0.86)))
+	if not explorer:
+		side_box.add_child(_lbl("⛵ Entdeckungsfahrten brauchen eine eigene Küste. Siedler gründen trotzdem Kolonien im Nachbarland der Ureinwohner.", 14, Color(0.8, 0.82, 0.86)))
 	elif not n.expedition.is_empty():
 		side_box.add_child(_lbl("⛵ Expedition nach %s: noch %d Monate" % [game.Naval.sea_name(game, n.expedition.sea), int(n.expedition.months)], 15, Color(0.95, 0.85, 0.5)))
 	else:
@@ -4234,6 +4237,8 @@ func _panel_other(tag: String) -> void:
 		chips.append(_chip("🕊️ bis %s" % game.date_string(o.truces.get(me, 0)), "Waffenstillstand: bis dahin kein Krieg möglich."))
 	if game.has_claim_on(me, tag):
 		chips.append(_chip("🎯 Anspruch", "Du hast Ansprüche auf sein Land: ein Kriegsgrund.", "gold"))
+	elif Colonial.colonial_cb(game, me, tag):
+		chips.append(_chip("🏕 Kolonialkrieg", "Eure Kolonien grenzen aneinander oder liegen am selben Meer: ein Kriegsgrund. Im Kolonialkrieg zählen besetzte Kolonien mehr und kosten im Frieden weniger.", "gold"))
 	if o.overlord != "":
 		chips.append(_chip("%s %s" % [Subjects.icon(game, tag), Subjects.type_name(game, tag)], "%s von %s. %s" % [Subjects.type_name(game, tag), game.nations[o.overlord].name, _subject_text(tag)]))
 	var ovs := []
@@ -4351,10 +4356,13 @@ func _confirm_war(tag: String) -> void:
 	for t in game.defenders_for(me, tag):
 		joins.append(game.nations[t].name)
 		their_str += game.strength(t)
-	var cb: bool = game.has_claim_on(me, tag)
+	var cb: String = game.cb_name(me, tag)
 	var text := "Gegner: %s\nDeren Stärke: %.0f · Deine Stärke: %.0f" % [", ".join(joins), their_str, game.strength(me)]
-	if cb:
-		text += "\n✅ Kriegsgrund vorhanden (Anspruch)."
+	if cb == "Kolonialkrieg":
+		text += "\n✅ Kriegsgrund: Kolonialkrieg. Besetzte Kolonien zählen %d-fach für den Kriegswert, kosten im Frieden %d %% weniger und bringen halbe AE. Wachsende Kolonien der Besiegten neben deinem Land gehen an dich." % [
+				int(game.bal.colonial_war_weight), int(round((1.0 - float(game.bal.colonial_war_peace)) * 100.0))]
+	elif cb != "":
+		text += "\n✅ Kriegsgrund vorhanden (%s)." % cb
 	else:
 		text += "\n⚠️ Kein Kriegsgrund: kostet %d 🕊️ und +%d 😠 AE." % [int(game.bal.nocb_war_dip), int(game.bal.ae_no_cb)]
 	modal_box.add_child(_lbl(text))
@@ -4653,7 +4661,7 @@ func _panel_peace(war_id: int) -> void:
 	var att: bool = game.is_attacker(w, me)
 	var ws: float = game.warscore(w) * (1.0 if att else -1.0)
 	side_title.text = "🕊️ Frieden: " + w.name
-	var cost: float = game.peace_cost(peace_selection.keys())
+	var cost: float = game.peace_cost(peace_selection.keys(), w)
 	var dev_sel := 0
 	for pid in peace_selection:
 		dev_sel += game.provinces[pid].dev
@@ -4690,8 +4698,8 @@ func _panel_peace(war_id: int) -> void:
 		for pid in by_owner[o]:
 			var p = game.provinces[pid]
 			var on: bool = peace_selection.has(pid)
-			var tb := _btn(("✅ " if on else "") + "%s %d" % [p.name, int(game.peace_cost([pid]))], _toggle_peace.bind(not on, pid),
-					"%s: Entwicklung %d, kostet %d Kriegspunkte." % [p.name, p.dev, int(game.peace_cost([pid]))])
+			var tb := _btn(("✅ " if on else "") + "%s %d" % [p.name, int(game.peace_cost([pid], w))], _toggle_peace.bind(not on, pid),
+					"%s: Entwicklung %d, kostet %d Kriegspunkte." % [p.name, p.dev, int(game.peace_cost([pid], w))])
 			if on:
 				tb.add_theme_stylebox_override("normal", UiTheme.card("gold", 6))
 			tiles.append(tb)
@@ -5128,8 +5136,8 @@ func _advice() -> Array:
 		add.call("budget_free", "🎯 %d Budgetpunkt%s frei" % [bfree, "e" if bfree > 1 else ""], "Ungenutzte Budgetpunkte bringen nichts.",
 				"Regierung → 💰 Haushalt: Punkte auf Hof, Forschung, Heer, Flotte, Bau, Verwaltung, Kirche oder Gesandte verteilen.", "", "government")
 	if Colonial.can_settle(game, me):
-		if game.atlantic_tags.has(me) and n.expedition.is_empty() and not Colonial.explore_targets(game, me).is_empty() and n.gold >= Colonial.explore_cost(game, n):
-			add.call("explore", "⛵ Entdeckungsfahrt möglich", "Im Westen liegen unbekannte Meere und Länder.", "Nationsfenster → 🧭 Neue Welt: Expedition ausschicken.", "", "nation")
+		if Colonial.can_send_expedition(game, n) and Colonial.has_coast(game, me) and n.expedition.is_empty() and not Colonial.explore_targets(game, me).is_empty() and n.gold >= Colonial.explore_cost(game, n):
+			add.call("explore", "⛵ Entdeckungsfahrt möglich", "Jenseits der bekannten Meere liegen unbekannte Länder.", "Nationsfenster → 🧭 Neue Welt: Expedition ausschicken.", "", "nation")
 		if Colonial.running_colonies(game, me).size() < Colonial.colonists(game, n):
 			var col := -1
 			var col_v := -1e9
