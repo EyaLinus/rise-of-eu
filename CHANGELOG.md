@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.4 – 2026-11-30
+**Jedes Küstenreich darf kolonisieren, Kolonialkriege, KI-Großmächte expandieren historisch (Wunschland), mehr Budgetpunkte, korrekter Tech-Rahmen und kein Ruckler mehr beim Autospeichern.**
+
+- **Kolonisierung für alle Küstenreiche:** Jedes Reich mit eigener Küste schickt jetzt Entdeckungsfahrten aus, nicht mehr nur die Atlantikmächte. Die Atlantikmächte behalten ihren Vorsprung (Entdeckungsfahrten 2 Diplomatie-Technologien früher, höhere KI-Kolonialfreude), Großmächte ab Kaiserreich bekommen eine Siedlergruppe mehr. Ozeanien öffnet sich für Reiche an den Nachbarmeeren (China, Südostasien, Indien) schon ab 1500 statt 1570.
+- **Kolonialkriege:** Grenzen eure Kolonien aneinander oder liegen sie am selben Meer, habt ihr einen Kriegsgrund „Kolonialkrieg“. Darin zählen besetzte Kolonien dreifach für den Kriegswert, kosten im Frieden 40 % weniger und bringen nur halbe Aggressive Expansion; wachsende Kolonien der Besiegten neben eurem Land gehen an den Sieger. Die KI führt solche Kriege auch gegen Rivalen ohne Landgrenze.
+- **Mehr Budgetpunkte:** Grundstock 4 → 6 und +1 Punkt pro 4 (statt 9) Verwaltungs-Technologien, dazu im Haushalts-Tab bis zu 2 dauerhafte Zusatzpunkte kaufbar (Verwaltungspunkte + Gold, der zweite teurer).
+- **Tech-Rahmen:** Nationale Technologien hatten immer einen goldenen Rahmen, auch ohne genug Punkte oder vor ihrer Zeit. Gold heißt jetzt nur noch: jetzt erforschbar und bezahlbar.
+- **Kein Ruckler mehr beim Autospeichern:** Der jährliche Autosave hat bisher den ganzen Spielstand in einem einzigen Bild kopiert (am PC 35–55 ms, am Handy ein deutlich spürbares Stocken). Jetzt wird die Kopie in gut 20 kleine Teile zu höchstens wenigen Millisekunden zerlegt und über die nächsten Bilder verteilt; das Spiel wartet dafür nur ein paar Bilder mit dem nächsten Monat. Das Schreiben der Datei lief schon vorher im Hintergrund. Der Spielstand selbst ist Bit für Bit derselbe.
+- **Ruhigeres Monatsende:** Am Ende jedes Monats prüfte die Karte alle fast 1200 Provinzstücke auf einmal und die Tab-Hinweise (Badges, Hinweisleiste) rechneten im selben Bild. Beides verteilt sich jetzt auf die folgenden Bilder: Das teuerste Bild am Monatsende sinkt auf der Test-CPU von rund 17 ms auf rund 4 ms. Die Hinweise erscheinen dadurch ein Bild später.
+- Etwas schnellere Monatsberechnung (Märkte, Haushalt, Reichswerte; rund 5 % weniger Rechenzeit pro Monat, Ergebnis unverändert).
+- KI-Großmächte expandieren historischer: neues „Wunschland“ (data/desired_land.json) für 25 Reiche, z. B. Osmanen → Byzanz, Balkan, Mamluken (ab 1500) und Ungarn (ab 1515), Moskau → Nowgorod, Rjasan, Kasan und Sibirien, Kastilien → Granada, Navarra, Aragón und Portugal (ab 1575), Frankreich → englische Festlandsbesitzungen, Bretagne, Mailand, Habsburg → Burgund, Ungarn und Böhmen, Timuriden → Indien (Mogulreich), Inka → Chimor. Die KI beansprucht diese Provinzen früh, erklärt ihren Besitzern eher den Krieg und nimmt sie im Frieden bevorzugt (statt Vasallen). Gilt nie für das Reich des Spielers.
+
 ## v1.1.3 – 2026-11-29
 **Staatshaushalt mit Budgetpunkten statt Schiebereglern, Auto-Armeen kämpfen gebündelt, Schlachten sind tödlicher, kein Hunger mehr, jede Provinz lässt sich als Vasall freilassen, Siedler für Russland und Co., Berater in ihren Menüs und flüssigeres Zoomen am Handy.**
 
