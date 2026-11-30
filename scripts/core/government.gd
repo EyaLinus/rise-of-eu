@@ -283,11 +283,19 @@ func form_name(tag: String) -> String:
 
 
 func form_family(form: String) -> String:
+	if _fam_memo.has(form):
+		return _fam_memo[form]
+	var r := ""
 	var fam: Dictionary = cfg.get("form_family", {})
 	for k in fam:
 		if fam[k].has(form):
-			return k
-	return ""
+			r = k
+			break
+	_fam_memo[form] = r
+	return r
+
+
+var _fam_memo := {}  # form -> family (cfg never changes after loading)
 
 
 ## Forms `tag` could switch to (any year), as cfg form_changes entries.
@@ -812,7 +820,12 @@ func is_post(id: String) -> bool:
 
 
 func posts() -> Array:
-	return budget.filter(func(b): return str(b.get("kind", "post")) == "post")
+	if _posts.is_empty():
+		_posts = budget.filter(func(b): return str(b.get("kind", "post")) == "post")
+	return _posts
+
+
+var _posts: Array = []  # cache of posts() (the budget list never changes after loading); read-only
 
 
 func budget_step(n, id: String) -> int:
@@ -883,8 +896,11 @@ func budget_cost(g, n) -> float:
 	var c := 0.0
 	if g != null and not council_cfg.is_empty():
 		c += Council.salary(g, n)
+	# budget_slider_cost(n, id, budget_step(n, id)) of every post, inlined (runs for every realm every month)
+	var bud: Dictionary = n.gov.get("budget", {})
+	var inc := maxf(0.0, n.income)
 	for b in posts():
-		c += budget_slider_cost(n, b.id, budget_step(n, b.id))
+		c += float(b.get("cost", 0.0)) * int(bud.get(b.id, 0)) * inc
 	return c
 
 
@@ -919,7 +935,7 @@ func fit_budget(n) -> bool:
 	var over: int = budget_used(n) - budget_points(n)
 	if over <= 0:
 		return false
-	var ps := posts()
+	var ps := posts().duplicate()
 	ps.reverse()
 	while over > 0:
 		var cut := false

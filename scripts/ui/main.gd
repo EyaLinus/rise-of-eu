@@ -1020,32 +1020,65 @@ func _read_save(path: String):
 
 
 ## Writes the running game into a slot ("auto" = the yearly autosave) and notes what is in it.
-## `background`: only the state snapshot is taken now; JSON text and file writing run on a worker thread
-## (on a phone the whole autosave was a ~0.3 s hitch once a year). The return value then means "started".
+## `background`: the state snapshot is cut into parts of a few ms that run over the next frames (the sim
+## waits meanwhile), then JSON text and file writing run on a worker thread. On a phone the snapshot alone
+## was a visible hitch once a year. The return value then means "started".
 func _save_game(slot: String = "auto", background := false) -> bool:
 	if game == null or game.game_over:
 		return false
 	game.finish_tick()  # never save half a month
+	_flush_save_job()
+	var entry := {"name": game.nations[game.player].name, "date": game.date_string(), "score": game.score(game.player),
+			"difficulty": game.difficulty}
+	if background and not OS.has_feature("web"):
+		_save_job = {"slot": slot, "entry": entry, "game": game, "job": game.save_begin()}
+		return true
 	_wait_save()  # one writer at a time (and the meta file read below must be the finished one)
 	var meta := _save_meta()
-	meta[slot] = {"name": game.nations[game.player].name, "date": game.date_string(), "score": game.score(game.player),
-			"difficulty": game.difficulty}
-	var d: Dictionary = game.to_dict()
-	var path := _slot_path(slot)
-	if background and not OS.has_feature("web"):
-		var t := Thread.new()
-		# to_dict shares some arrays with the live game: the thread gets its own deep copy
-		if t.start(_write_save.bind(path, d.duplicate(true), meta)) == OK:
-			_save_thread = t
-			return true
-	return _write_save(path, d, meta)
+	meta[slot] = entry
+	return _write_save(_slot_path(slot), game.to_dict(), meta)
 
 
 var _save_thread: Thread = null
+var _save_job = null  # a background save still taking its snapshot: {slot, entry, game, job}
 
 
-## Waits for a background save still writing (before the next save, loading or quitting).
+## Runs parts of the background save snapshot for about STEP_BUDGET_US; hands it to the writer thread
+## once it is complete.
+func _step_save_job() -> void:
+	var t0 := Time.get_ticks_usec()
+	while _save_job != null and Time.get_ticks_usec() - t0 < STEP_BUDGET_US:
+		if not _save_job.game.save_step(_save_job.job):
+			_start_save_write()
+
+
+## Finishes a background save snapshot right now (before another save, loading or quitting).
+func _flush_save_job() -> void:
+	if _save_job == null:
+		return
+	while _save_job.game.save_step(_save_job.job):
+		pass
+	_start_save_write()
+
+
+func _start_save_write() -> void:
+	var sj: Dictionary = _save_job
+	_save_job = null
+	_wait_save()
+	var meta := _save_meta()
+	meta[sj.slot] = sj.entry
+	var path := _slot_path(sj.slot)
+	var t := Thread.new()
+	# every snapshot part is already a deep copy: the thread owns its data
+	if t.start(_write_save.bind(path, sj.job.d, meta)) == OK:
+		_save_thread = t
+	else:
+		_write_save(path, sj.job.d, meta)
+
+
+## Waits for a background save still running (before the next save, loading or quitting).
 func _wait_save() -> void:
+	_flush_save_job()
 	if _save_thread != null:
 		_save_thread.wait_to_finish()
 		_save_thread = null
@@ -1314,6 +1347,10 @@ func _place_toast() -> void:
 
 func _process(delta: float) -> void:
 	_check_long_press()
+	if _badges_due:
+		_badges_due = false
+		if game != null and game.nations.has(game.player):
+			_update_badges()
 	debug_screen.process()
 	if toast_time > 0.0:
 		_place_toast()
@@ -1327,6 +1364,9 @@ func _process(delta: float) -> void:
 		_last_refresh_ms = Time.get_ticks_msec()
 		if game != null and side_panel.visible and panel_mode != "peace" and not debug_screen.typing():
 			_refresh()
+	if _save_job != null:
+		_step_save_job()  # the sim waits until the autosave snapshot is complete (a few frames)
+		return
 	if game == null or game.game_over:
 		return
 	var spm := _month_secs()
@@ -1638,7 +1678,12 @@ func _update_top() -> void:
 	top_slots.ae.tooltip_text = "😠 Aggressive Expansion\nJetzt\t%d\nPro Monat\t−%.2f\nPro Jahr\t−%.1f\nKoalitionsgrenze\t%d\nSinkt langsam, schneller mit Diplomatie-Technik.\nHohe Werte machen Nachbarn feindlich." % [n.ae, game.ae_decay_monthly(n), game.ae_decay_monthly(n) * 12.0, int(game.coalition_threshold(game.player))]
 	speed_label.text = "⏸" if speed == 0 else ("½▶" if speed == 1 else ("⚔️▶" if speed > NORMAL_SPEED and _battle_slowdown() else "▶".repeat(speed - 1)))
 	_fit_top()
-	_update_badges()
+	# tab badges and the alert bar (~7 ms, mostly the advice checks) follow in the next frame, so they don't
+	# pile onto the month's last frame
+	_badges_due = true
+
+
+var _badges_due := false
 
 
 ## Stability plaque: value, level icon (4 variants) and a tooltip that explains where it is heading.
