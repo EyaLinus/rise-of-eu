@@ -36,4 +36,5 @@ static func load_all() -> Dictionary:
 		"units": load_json("res://data/units.json"),
 		"council": load_json("res://data/council.json"),
 		"start_allies": load_json("res://data/start_allies.json"),
+		"desired_land": load_json("res://data/desired_land.json"),
 	}

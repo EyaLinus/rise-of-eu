@@ -7,6 +7,67 @@ const Warfare = preload("res://scripts/core/warfare.gd")
 var _no_tech := {}  # tag+category -> [year, techs owned] of the last search that found nothing to research
 var _threat := {}  # control_armies: province -> enemy power standing in it or stepping into it next
 var _friends := {}  # control_armies: province -> regiments of non-enemy armies standing in or marching to it
+var _desire := {}  # tag -> {pid: first year}: historical expansion goals ("desired land", data/desired_land.json)
+
+
+# ---------------------------------------------------------------- desired land
+
+## Resolves data/desired_land.json on the start map: "tags" = all provinces those realms own now,
+## "provinces" = province keys, "from" = first year the goal drives the AI. Derived data, not saved.
+func setup_desire(g, cfg: Dictionary) -> void:
+	_desire = {}
+	for tag in cfg:
+		if tag.begins_with("_") or not g.nations.has(tag):
+			continue
+		var d := {}
+		for e in cfg[tag]:
+			var from := int(e.get("from", 1444))
+			var pids: Array = []
+			for t in e.get("tags", []):
+				pids.append_array(g.provinces_of(t))
+			for k in e.get("provinces", []):
+				if g.key_to_pid.has(k):
+					pids.append(g.key_to_pid[k])
+			for pid in pids:
+				if g.provinces[pid].owner != tag:
+					d[pid] = mini(int(d.get(pid, from)), from)
+		if not d.is_empty():
+			_desire[tag] = d
+
+
+## True if the AI of `tag` wants province `pid` now (historical goal reached its year). Never for the player.
+func desires(g, tag: String, pid: int) -> bool:
+	if tag == g.player or not _desire.has(tag):
+		return false
+	return int(_desire[tag].get(pid, 99999)) <= g.year()
+
+
+## Desired provinces `t` holds that `tag` wants now.
+func desired_held(g, tag: String, t: String) -> Array:
+	var r := []
+	if tag == g.player or not _desire.has(tag):
+		return r
+	var d: Dictionary = _desire[tag]
+	var y: int = g.year()
+	for pid in g.provinces_of(t):
+		if int(d.get(pid, 99999)) <= y:
+			r.append(pid)
+	return r
+
+
+## Claims a desired province on the border (best development first); true if a claim was made.
+func _desire_claim(g, n, only_owner: String = "") -> bool:
+	var best := -1
+	for pid in g.provinces_of(n.tag):
+		for a in g.provinces[pid].adj:
+			var p = g.provinces[a]
+			if p.owner == n.tag or n.claims.has(a) or not desires(g, n.tag, a):
+				continue
+			if (only_owner != "" and p.owner != only_owner) or p.owner == "NAT" or g.is_allied(n.tag, p.owner):
+				continue
+			if best < 0 or p.dev > g.provinces[best].dev:
+				best = a
+	return best >= 0 and g.fabricate_claim(n.tag, best) == ""
 
 
 func think(g, n) -> void:
@@ -78,6 +139,9 @@ func _spend_power(g, n) -> void:
 			g.annex_vassal(n.tag, v)
 	if n.dip > cap * 0.7:
 		_fabricate_claim(g, n)
+	elif _desire.has(n.tag) and n.dip >= float(g.bal.claim_cost) + 60.0 and n.overlord == "" \
+			and g.rng.randf() < float(g.bal.ai_desire_claim_chance):
+		_desire_claim(g, n)  # historical goals are claimed long before the war
 	_power_actions(g, n, cap)
 
 
@@ -389,6 +453,8 @@ func _rivals(g, n) -> void:
 			s += 0.5
 		if o.rivals.has(tag):
 			s += 0.5
+		if not desired_held(g, tag, t).is_empty():
+			s += 0.5  # holds land this realm wants (Granada for Castile, Novgorod for Moscow ...)
 		var rel: float = g.get_rel(tag, t)
 		if rel > 40.0:
 			s -= 1.0
@@ -462,7 +528,17 @@ func _consider_war(g, n) -> void:
 		return
 	var aggression: float = n.aggression * g.diff("ai_aggression")
 	var rich: bool = n.gold > maxf(n.income, 1.0) * float(g.bal.ai_rich_months)
-	if g.rng.randf() > float(g.bal.ai_war_chance) * aggression:
+	# historical goals on the border ("desired land") make a realm reach for the sword more often
+	var want := {}  # neighbour -> desired provinces it holds
+	if _desire.has(tag):
+		for t in g.neighbors_of(tag):
+			var held := desired_held(g, tag, t).size()
+			if held > 0:
+				want[t] = held
+	var chance: float = float(g.bal.ai_war_chance) * aggression
+	if not want.is_empty():
+		chance *= float(g.bal.ai_desire_war_chance)
+	if g.rng.randf() > chance:
 		return
 	var best := ""
 	var best_score := 0.0
@@ -472,23 +548,29 @@ func _consider_war(g, n) -> void:
 			continue
 		var claim: bool = g.has_claim_on(tag, t)
 		var rival: bool = n.rivals.has(t)
-		if not claim and not rival and n.dip < float(g.bal.nocb_war_dip) + 10.0:
+		var goal: int = want.get(t, 0) if n.dip >= float(g.bal.claim_cost) or claim else 0
+		if not claim and not rival and goal == 0 and n.dip < float(g.bal.nocb_war_dip) + 10.0:
 			continue
 		var ratio := war_odds(g, tag, t)
 		var need: float = float(g.bal.ai_war_ratio) / aggression * (0.85 if claim else 1.0)
 		if rival:
 			need *= float(g.bal.ai_rival_war_need)
+		if goal > 0:
+			need *= float(g.bal.ai_desire_war_need)
 		if rich:
 			need *= float(g.bal.ai_rich_war_need)  # a war chest buys mercenaries and outlasts the enemy
 		if t == g.player:
 			need /= g.diff("ai_vs_player")
 		if ratio < need:
 			continue
-		var s: float = ratio + (1.0 if claim else 0.0) + (0.75 if rival else 0.0)
+		var s: float = ratio + (1.0 if claim else 0.0) + (0.75 if rival else 0.0) + (0.5 + 0.1 * mini(goal, 5) if goal > 0 else 0.0)
 		if s > best_score:
 			best_score = s
 			best = t
 	if best != "":
+		# a historical goal without a claim yet: claim it first (a proper casus belli, no stability hit)
+		if want.has(best) and not g.has_claim_on(tag, best) and n.dip >= float(g.bal.claim_cost):
+			_desire_claim(g, n, best)
 		g.declare_war(tag, best)
 
 
@@ -555,6 +637,9 @@ func wants_vassal(g, w, for_att: bool, budget: float) -> bool:
 	# a claim on the capital (Constantinople, Granada, Novgorod ...) means conquest, not a vassal
 	if g.nations[g.side_tags(w, for_att)[0]].claims.has(g.nations[target].capital):
 		return false
+	# ... and so does a historical goal (Granada, Novgorod, Constantinople are taken, not made vassals)
+	if desires(g, g.side_tags(w, for_att)[0], g.nations[target].capital):
+		return false
 	return g.vassal_cost(w, for_att) <= budget
 
 
@@ -573,6 +658,8 @@ func pick_demands(g, w, for_att: bool, budget: float) -> Array:
 		var to: String = g.receiver_of(pid, winners)
 		if g.nations[to].claims.has(pid):
 			s += 15.0
+		if desires(g, to, pid):
+			s += float(g.bal.ai_desire_demand_bonus)
 		for a in p.adj:
 			if g.provinces[a].owner == to:
 				s += 10.0
