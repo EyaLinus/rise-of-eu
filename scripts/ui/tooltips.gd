@@ -42,7 +42,7 @@ const GLOSSARY := [
 	["exhaustion", "Kriegsmüdigkeit", "😩", "Kriegsmüdigkeit", "Wächst in langen, verlustreichen Kriegen.\nErhöht die Unruhe in allen Provinzen.\nSinkt im Frieden.", "wars"],
 	["prestige", "Prestige", "⭐", "Prestige", "Ansehen deines Reiches.\nSiege, Monumente und Ereignisse bringen es, Niederlagen kosten es.", "nation"],
 	["claim", "Anspruch|Ansprüche|Ansprüchen", "🎯", "Anspruch", "Kriegsgrund auf eine Provinz.\nMacht sie im Frieden billiger.", ""],
-	["cb", "Kriegsgrund|Kriegsgründe", "🎯", "Kriegsgrund", "Ohne Kriegsgrund kostet eine Kriegserklärung Stabilität und Ansehen.\nAnsprüche und Rivalitäten sind Kriegsgründe.", ""],
+	["cb", "Kriegsgrund|Kriegsgründe", "🎯", "Kriegsgrund", "Ohne Kriegsgrund kostet eine Kriegserklärung Stabilität und Ansehen.\nAnsprüche, Rivalitäten und Kolonien am selben Meer (Kolonialkrieg) sind Kriegsgründe.", ""],
 	["core", "Kernland|integriert|Integration", "🔨", "Integration", "Erobertes Land bringt weniger Einkommen und mehr Unruhe, bis es integriert ist.", ""],
 	["stability", "Stabilität", "⚖️", "Stabilität", "Von −100 % bis +100 %. Hohe Stabilität bringt Steuern und Mannschaften und senkt Unruhe und Technikkosten, niedrige kehrt das um.\nSie wandert langsam zu ihrem Zielwert; Kriegsmüdigkeit, Schulden und neue Provinzen drücken ihn.", "nation"],
 	["realm_rank", "Rang des Reiches|Reichsrang", "👑", "Rang des Reiches", "Stadtstaat, Grafschaft, Herzogtum, Königreich, Imperium, Hegemonie.\nJeder Aufstieg kostet Gold, Verwaltung und Prestige, braucht Provinzen und Entwicklung und verbessert die Boni.", "nation"],

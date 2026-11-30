@@ -550,19 +550,30 @@ func _consider_war(g, n) -> void:
 		return
 	var best := ""
 	var best_score := 0.0
-	for t in g.neighbors_of(tag):
+	var cands: Array = g.neighbors_of(tag)
+	# colonial powers also eye the realms settling the same overseas coasts (no land border needed)
+	var col_rivals: Array = g.Colonial.colonial_rivals(g, tag) if float(g.bal.ai_colonial_war) > 0.0 else []
+	for t in col_rivals:
+		if not cands.has(t):
+			cands.append(t)
+	for t in cands:
 		var o = g.nations[t]
 		if not o.alive or g.is_allied(tag, t) or g.has_truce(tag, t) or g.at_war(tag, t) or g.govt.landfriede(g, tag, t):
 			continue
+		if o.overlord == tag or n.overlord == t:
+			continue
 		var claim: bool = g.has_claim_on(tag, t)
 		var rival: bool = n.rivals.has(t)
+		var col: bool = not claim and col_rivals.has(t)
 		var goal: int = want.get(t, 0) if n.dip >= float(g.bal.claim_cost) or claim else 0
-		if not claim and not rival and goal == 0 and n.dip < float(g.bal.nocb_war_dip) + 10.0:
+		if not claim and not rival and not col and goal == 0 and n.dip < float(g.bal.nocb_war_dip) + 10.0:
 			continue
 		var ratio := war_odds(g, tag, t)
 		var need: float = float(g.bal.ai_war_ratio) / aggression * (0.85 if claim else 1.0)
 		if rival:
 			need *= float(g.bal.ai_rival_war_need)
+		if col:
+			need *= 0.9 / float(g.bal.ai_colonial_war)
 		if goal > 0:
 			need *= float(g.bal.ai_desire_war_need)
 		if rich:
@@ -571,7 +582,7 @@ func _consider_war(g, n) -> void:
 			need /= g.diff("ai_vs_player")
 		if ratio < need:
 			continue
-		var s: float = ratio + (1.0 if claim else 0.0) + (0.75 if rival else 0.0) + (0.5 + 0.1 * mini(goal, 5) if goal > 0 else 0.0)
+		var s: float = ratio + (1.0 if claim else 0.0) + (0.75 if rival else 0.0) + (0.5 if col else 0.0) + (0.5 + 0.1 * mini(goal, 5) if goal > 0 else 0.0)
 		if s > best_score:
 			best_score = s
 			best = t
@@ -663,6 +674,8 @@ func pick_demands(g, w, for_att: bool, budget: float) -> Array:
 		if owner_n.major and owner_n.capital == pid and lead != g.player:
 			continue
 		var s: float = p.dev
+		if w.colonial and g.Colonial.is_new_world(g, pid):
+			s += 20.0  # a colonial war is about the colonies
 		var to: String = g.receiver_of(pid, winners)
 		if g.nations[to].claims.has(pid):
 			s += 15.0
@@ -684,7 +697,7 @@ func pick_demands(g, w, for_att: bool, budget: float) -> Array:
 		var to: String = g.receiver_of(e[1], winners)
 		if not adm_left.has(to):
 			adm_left[to] = g.nations[to].adm + 60.0
-		var c: float = g.peace_cost([e[1]])
+		var c: float = g.peace_cost([e[1]], w)
 		var ac: float = p.dev * core_cost
 		# a claimed province is taken even on admin credit (Constantinople must not stay Greek for lack of points)
 		if spent + c <= budget and (ac <= adm_left[to] or to == g.player or g.nations[to].claims.has(e[1])):
@@ -700,7 +713,7 @@ func pick_demands(g, w, for_att: bool, budget: float) -> Array:
 ## ws_from: war score from the proposer's point of view.
 func accepts_peace(g, w, pids: Array, ws_from: float, from_receives: bool, vassal_cost: float = 0.0) -> bool:
 	var dur: int = g.month - w.start
-	var cost: float = g.peace_cost(pids) + vassal_cost
+	var cost: float = g.peace_cost(pids, w) + vassal_cost
 	if from_receives:
 		if pids.is_empty() and vassal_cost <= 0.0:
 			return ws_from >= -10.0 or (dur > 72 and ws_from >= -25.0)

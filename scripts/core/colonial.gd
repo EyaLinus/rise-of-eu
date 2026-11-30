@@ -209,6 +209,63 @@ static func can_explore_tech(g, n) -> bool:
 	return int(n.tech.dip) >= int(g.bal.explore_dip_tech)
 
 
+## Every Old World realm with a coast sends out explorers. The Atlantic powers (Portugal, Castile, England,
+## France, the Low Countries ...) have the head start: the others need bal.explore_tech_late more
+## diplomatic technology for their first expedition.
+static func is_explorer(g, tag: String) -> bool:
+	return g.nations.has(tag) and g.nations[tag].alive and not is_native_realm(g, tag) and has_coast(g, tag)
+
+
+static func explore_tech_need(g, tag: String) -> int:
+	return int(g.bal.explore_dip_tech) + (0 if g.atlantic_tags.has(tag) else int(g.bal.get("explore_tech_late", 2)))
+
+
+static func can_send_expedition(g, n) -> bool:
+	return int(n.tech.dip) >= explore_tech_need(g, n.tag)
+
+
+## Oceania opens at bal.oceania_year for the far-away Europeans, earlier (bal.oceania_year_near) for realms
+## whose own coast lies on a sea next to the Oceanian seas (the Indies, the South China Sea, the Philippines).
+static func oceania_open(g, tag: String) -> bool:
+	var y: int = g.year()
+	if y >= int(g.bal.oceania_year):
+		return true
+	if tag == "" or y < int(g.bal.get("oceania_year_near", g.bal.oceania_year)):
+		return false
+	return near_oceania(g, tag)
+
+
+static func oceania_year_for(g, tag: String) -> int:
+	return int(g.bal.get("oceania_year_near", g.bal.oceania_year)) if near_oceania(g, tag) else int(g.bal.oceania_year)
+
+
+static func near_oceania(g, tag: String) -> bool:
+	var key := "%d:%d" % [g.month / 12, g.owned.get(tag, []).size()]
+	var c: Array = g.sea_reach_cache.get("oc:" + tag, [])
+	if not c.is_empty() and c[0] == key:
+		return c[1]
+	# the home coast's seas and their Old World neighbours (the South China Sea -> the Java Sea -> Arafura)
+	var home := {}
+	for pid in g.provinces_of(tag):
+		for s in g.province_seas.get(pid, []):
+			if not NEW_SEAS.has(s) and g.sea_by_id.has(s):
+				home[s] = true
+	for s in home.keys():
+		for a in g.sea_by_id[s].get("adj", []):
+			if not NEW_SEAS.has(a) and g.sea_by_id.has(a):
+				home[a] = true
+	var near := false
+	for s in home:
+		for a in g.sea_by_id[s].get("adj", []):
+			if OCEANIA_SEAS.has(a):
+				near = true
+				break
+		if near:
+			break
+	g.sea_reach_cache["oc:" + tag] = [key, near]
+	return near
+
+
 ## Unknown New World seas next to a sea the realm knows (where its next expedition can sail).
 static func explore_targets(g, tag: String) -> Array:
 	var n = g.nations[tag]
@@ -217,7 +274,7 @@ static func explore_targets(g, tag: String) -> Array:
 	for s in g.seas:
 		if not NEW_SEAS.has(s.id) or n.known_seas.has(s.id):
 			continue
-		if OCEANIA_SEAS.has(s.id) and g.year() < int(g.bal.oceania_year) and tag != g.player:
+		if OCEANIA_SEAS.has(s.id) and tag != g.player and not oceania_open(g, tag):
 			continue  # the player still sees the sea, with the reason why it is too far
 		for a in s.get("adj", []):
 			if reach.has(a):  # a known sea our ships can sail to (not the Arabian Sea from the Atlantic)
@@ -269,16 +326,17 @@ static func explore_block_reason(g, tag: String, sea: String) -> String:
 	var n = g.nations[tag]
 	if is_native_realm(g, tag):
 		return "Nur Reiche der Alten Welt schicken Entdecker aus."
-	if not g.atlantic_tags.has(tag):
-		return "Braucht eine Küste am Atlantik, Ärmelkanal oder an der Nordsee."
-	if not can_explore_tech(g, n):
-		return "Braucht Diplomatie-Technologie %d." % int(g.bal.explore_dip_tech)
+	if not has_coast(g, tag):
+		return "Braucht eine eigene Küste."
+	if not can_send_expedition(g, n):
+		return "Braucht Diplomatie-Technologie %d%s." % [explore_tech_need(g, tag),
+				"" if g.atlantic_tags.has(tag) else " (die Atlantikmächte segeln früher los)"]
 	if not n.expedition.is_empty():
 		return "Eine Expedition ist schon unterwegs."
 	if n.known_seas.has(sea):
 		return "Dieses Meer ist schon bekannt."
-	if OCEANIA_SEAS.has(sea) and g.year() < int(g.bal.oceania_year):
-		return "Das Südmeer ist noch zu fern: erst ab etwa %d." % int(g.bal.oceania_year)
+	if OCEANIA_SEAS.has(sea) and not oceania_open(g, tag):
+		return "Das Südmeer ist noch zu fern: erst ab etwa %d." % oceania_year_for(g, tag)
 	if not explore_targets(g, tag).has(sea):
 		return "Zu weit: erst ein Nachbarmeer erkunden."
 	if n.gold < explore_cost(g, n):
@@ -307,7 +365,7 @@ static func _expedition_tick(g, n) -> void:
 		return
 	var sea: String = n.expedition.sea
 	n.expedition = {}
-	var chance: float = float(g.bal.explore_success) + 0.03 * maxf(0.0, n.tech.dip - float(g.bal.explore_dip_tech))
+	var chance: float = float(g.bal.explore_success) + 0.03 * maxf(0.0, n.tech.dip - float(explore_tech_need(g, n.tag)))
 	if g.rng.randf() > chance:
 		g.log_msg("💀 Eine Expedition von %s ist auf dem Weg nach %s verschollen." % [n.name, g.Naval.sea_name(g, sea)], [n.tag])
 		return
@@ -326,7 +384,12 @@ static func _expedition_tick(g, n) -> void:
 ## Settlers: 1, +1 per dip_tech_per_colonist diplomatic techs, +1 per colonies_per_colonist finished
 ## colonies (at most +2), +1 per recruited settler band (recruit_colonist), plus "colonists" modifiers.
 static func colonists(g, n) -> int:
-	return 1 + int(n.tech.dip / int(g.bal.dip_tech_per_colonist)) + colony_settlers(g, n) + int(g.mod(n, "colonists"))
+	return 1 + int(n.tech.dip / int(g.bal.dip_tech_per_colonist)) + colony_settlers(g, n) + rank_settlers(g, n) + int(g.mod(n, "colonists"))
+
+
+## Great powers come first: +1 settler band from the rank bal.colonist_rank (Kaiserreich) on.
+static func rank_settlers(g, n) -> int:
+	return 1 if int(n.rank) >= int(g.bal.get("colonist_rank", 4)) else 0
 
 
 static func colony_settlers(g, n) -> int:
@@ -424,8 +487,8 @@ static func colony_block_reason(g, tag: String, pid: int) -> String:
 		return "Nur Reiche der Alten Welt gründen Kolonien."
 	if not knows(g, tag, pid):
 		return "Unbekanntes Land: erst erkunden."
-	if region(g, pid) == "oceania" and g.year() < int(g.bal.oceania_year):
-		return "Ozeanien ist noch zu fern: Siedler wagen die Fahrt erst ab etwa %d." % int(g.bal.oceania_year)
+	if region(g, pid) == "oceania" and not oceania_open(g, tag):
+		return "Ozeanien ist noch zu fern: Siedler wagen die Fahrt erst ab etwa %d." % oceania_year_for(g, tag)
 	if p.colonist != "":
 		return "Hier entsteht schon eine Kolonie (%s)." % g.nations[p.colonist].name
 	if not can_explore_tech(g, n):
@@ -651,21 +714,23 @@ static func monthly(g) -> void:
 		var n = g.nations[tag]
 		if n.col_exhaust > 0.0:
 			n.col_exhaust = maxf(0.0, n.col_exhaust - exhaust_decay(g, n))
-	for tag in g.atlantic_tags:
+	for tag in g.order:
 		var n = g.nations[tag]
 		if not n.alive:
 			continue
 		if not n.expedition.is_empty():
 			_expedition_tick(g, n)
-		if tag != g.player and (g.month + tag.hash()) % 4 == 0:
-			_ai(g, n)
-	# overland settlers (Russia into Siberia): AI realms without an Atlantic coast settle only next to own land
-	for tag in g.order:
-		if tag == g.player or (g.month + tag.hash()) % 6 != 0 or g.atlantic_tags.has(tag):
+		if tag == g.player or is_native_realm(g, tag) or not can_explore_tech(g, n):
 			continue
-		var m = g.nations[tag]
-		if m.alive and not is_native_realm(g, tag) and can_explore_tech(g, m):
-			_ai_overland(g, m)
+		# sea powers plan every 4 months; everyone else with a coast too, at a lower drive (bal.ai_far_drive);
+		# realms without a coast settle only next to their own land (Russia into Siberia)
+		var atl: bool = g.atlantic_tags.has(tag)
+		if (g.month + tag.hash()) % (4 if atl else 6) != 0:
+			continue
+		if atl or has_coast(g, tag):
+			_ai(g, n)
+		else:
+			_ai_overland(g, n)
 
 
 ## Yearly: settlers push inland, and old discoveries become common knowledge.
@@ -712,11 +777,12 @@ static func yearly(g) -> void:
 static func _ai(g, n) -> void:
 	if not can_explore_tech(g, n):
 		return
-	var drive: float = float(g.colonial_drive.get(n.tag, g.bal.ai_colonial_drive))
+	var drive: float = float(g.colonial_drive.get(n.tag,
+			g.bal.ai_colonial_drive if g.atlantic_tags.has(n.tag) else g.bal.get("ai_far_drive", 0.15)))
 	if drive <= 0.0 or g.is_at_war(n.tag) and n.gold < 100.0:
 		return
 	var reserve: float = float(g.bal.ai_colony_reserve) / drive
-	if n.expedition.is_empty() and g.rng.randf() < 0.25 * drive:
+	if n.expedition.is_empty() and can_send_expedition(g, n) and g.rng.randf() < 0.25 * drive:
 		var targets := explore_targets(g, n.tag)
 		if not targets.is_empty() and n.gold > explore_cost(g, n) + reserve * 0.5:
 			explore(g, n.tag, targets[g.rng.randi_range(0, targets.size() - 1)])
@@ -732,7 +798,7 @@ static func _ai(g, n) -> void:
 		return
 	var best := -1
 	var best_v := -1e9
-	var early_oceania: bool = g.year() < int(g.bal.oceania_year)
+	var early_oceania: bool = not oceania_open(g, n.tag)
 	for pid in n.known_nw:
 		var p = g.provinces[pid]
 		if p.owner != NATIVE or p.colonist != "" or not reachable(g, n.tag, pid):
@@ -766,7 +832,7 @@ static func _ai_overland(g, n) -> void:
 			var p = g.provinces[a]
 			if p.owner != NATIVE or p.colonist != "" or not knows(g, n.tag, a):
 				continue
-			if region(g, a) == "oceania" and g.year() < int(g.bal.oceania_year):
+			if region(g, a) == "oceania" and not oceania_open(g, n.tag):
 				continue
 			var v: float = p.dev * 2.0 - p.natives * 0.6 + float(g.goods_def[p.good].price) * 10.0 + g.rng.randf() * 2.0
 			if v > best_v:
@@ -809,3 +875,79 @@ static func nation_load(g, n, d: Dictionary) -> void:
 	n.col_exhaust = float(d.get("ex", 0.0))
 	var e: Dictionary = d.get("exp", {})
 	n.expedition = {} if e.is_empty() else {"sea": str(e.sea), "months": int(e.months)}
+
+
+# ---------------------------------------------------------------- colonial wars
+
+## Seas around a realm's overseas holdings (finished and growing colonies). Cached per month.
+static func frontier_seas(g, tag: String) -> Dictionary:
+	var key := "%d:%d" % [g.month, g.owned.get(tag, []).size()]
+	var c: Array = g.sea_reach_cache.get("cf:" + tag, [])
+	if not c.is_empty() and c[0] == key:
+		return c[1]
+	var r := {}
+	for pid in overseas_of(g, tag) + running_colonies(g, tag):
+		for s in g.province_seas.get(pid, []):
+			r[s] = true
+	g.sea_reach_cache["cf:" + tag] = [key, r]
+	return r
+
+
+static func overseas_of(g, tag: String) -> Array:
+	var r := []
+	for pid in g.provinces_of(tag):
+		if is_new_world(g, pid):
+			r.append(pid)
+	return r
+
+
+## Casus belli "Kolonialkrieg": the defender holds overseas land, and the attacker's land or colonies border
+## it, or both settle the coasts of the same sea. The war is about colonies: overseas provinces count more
+## for the war score (bal.colonial_war_weight), cost less in the peace (colonial_war_peace) and bring less
+## aggressive expansion (colonial_war_ae); the winner also takes over the loser's growing colonies there.
+static func colonial_cb(g, att: String, def: String) -> bool:
+	if att == def or not g.nations.has(def) or is_native_realm(g, att) or is_native_realm(g, def):
+		return false
+	var theirs := overseas_of(g, def)
+	if theirs.is_empty():
+		return false
+	for pid in theirs:
+		for a in g.provinces[pid].adj:
+			if g.provinces[a].owner == att or g.provinces[a].colonist == att:
+				return true
+	var mine := frontier_seas(g, att)
+	if mine.is_empty():
+		return false
+	var seas := frontier_seas(g, def)
+	for s in mine:
+		if seas.has(s) and NEW_SEAS.has(s):
+			return true
+	return false
+
+
+## Realms `tag` could fight a colonial war against (for the AI: also those that are no land neighbours).
+static func colonial_rivals(g, tag: String) -> Array:
+	var r := []
+	var mine := frontier_seas(g, tag)
+	if mine.is_empty():
+		return r
+	for t in g.order:
+		if t != tag and g.nations[t].alive and colonial_cb(g, tag, t):
+			r.append(t)
+	return r
+
+
+## Peace of a colonial war: the loser's colonies still growing next to the winner's land change hands.
+static func colonial_peace(g, winners: Array, losers: Array) -> Array:
+	var moved := []
+	for pid in g.overseas:
+		var p = g.provinces[pid]
+		if p.colonist == "" or not losers.has(p.colonist):
+			continue
+		for a in p.adj:
+			var o: String = g.provinces[a].owner
+			if winners.has(o) and g.nations[o].alive and not is_native_realm(g, o):
+				p.colonist = o
+				moved.append(pid)
+				break
+	return moved

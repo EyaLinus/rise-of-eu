@@ -81,6 +81,7 @@ func _init() -> void:
 		"test_playable_flavour",
 		"test_hungary_powerhouse",
 		"test_colonial_events", "test_settlers_inland", "test_colonial_exhaustion", "test_subjects",
+		"test_open_colonization", "test_colonial_war",
 		"test_event_balance",
 		"test_more_goods_and_softer_costs",
 		"test_ai_stacks_no_supply", "test_release_vassals",
@@ -4708,6 +4709,88 @@ func test_settlers_inland() -> void:
 	g.nations.RUS.gold = 5000.0
 	var why: String = Col.colony_block_reason(g, "RUS", target)
 	check(why == "" or why.begins_with("Ozeanien"), "a non-Atlantic realm can settle native land next to its own (%s)" % why)
+
+
+func test_open_colonization() -> void:
+	const Col = preload("res://scripts/core/colonial.gd")
+	var g = new_game("MNG", 5)
+	g.bal.explore_dip_tech = 0
+	var n = g.nations.MNG
+	n.gold = 5000.0
+	n.dip = 500.0
+	check(not g.atlantic_tags.has("MNG") and Col.has_coast(g, "MNG"), "Ming has a coast but no Atlantic one")
+	check(Col.explore_tech_need(g, "MNG") == int(g.bal.explore_tech_late) and Col.explore_tech_need(g, "POR") == 0, "the Atlantic powers sail earlier")
+	check(Col.explore(g, "MNG", "x").contains("Technologie"), "a late explorer waits for its technology")
+	g.bal.explore_tech_late = 0
+	var targets: Array = Col.explore_targets(g, "MNG")
+	check(not targets.is_empty(), "every coastal realm can send expeditions (%s)" % [targets])
+	check(Col.explore(g, "MNG", targets[0]) == "", "Ming sends an expedition")
+	check(Col.near_oceania(g, "MNG") and not Col.near_oceania(g, "POR"), "the Chinese coast lies next to the Oceanian seas, Portugal's does not")
+	g.bal.oceania_year_near = 1444
+	check(Col.oceania_open(g, "MNG") and not Col.oceania_open(g, "POR"), "Oceania opens earlier for the realms next to it")
+	n.rank = int(g.bal.colonist_rank)
+	var c: int = Col.colonists(g, n)
+	n.rank = int(g.bal.colonist_rank) - 1
+	check(Col.colonists(g, n) == c - 1, "great powers get an extra settler band")
+
+
+func test_colonial_war() -> void:
+	const Col = preload("res://scripts/core/colonial.gd")
+	const Dbg = preload("res://scripts/core/debug_tools.gd")
+	var g = new_game("FRA", 5)
+	var att := "POR"
+	var def := ""
+	for t in ["ENG", "CAS", "FRA", "DAN", "SCO"]:
+		if g.nations.has(t) and not g.is_allied(att, t) and not g.has_truce(att, t):
+			def = t
+			break
+	check(def != "", "a colonial opponent exists")
+	# two neighbouring overseas provinces: one colony each
+	var mine := -1
+	var theirs := -1
+	for pid in g.overseas:
+		if g.provinces[pid].owner != Col.NATIVE:
+			continue
+		for a in g.provinces[pid].adj:
+			if g.provinces[a].owner == Col.NATIVE and Col.is_new_world(g, a):
+				mine = pid
+				theirs = a
+				break
+		if mine >= 0:
+			break
+	check(not Col.colonial_cb(g, att, def), "no colonial war without colonies")
+	Dbg.take_province(g, att, mine)
+	Dbg.take_province(g, def, theirs)
+	check(Col.colonial_cb(g, att, def) and g.cb_name(att, def) == "Kolonialkrieg", "neighbouring colonies are a casus belli")
+	var free := -1
+	for a in g.provinces[mine].adj:
+		if g.provinces[a].owner == Col.NATIVE and a != theirs:
+			free = a
+	var dip0: float = g.nations[att].dip
+	check(g.declare_war(att, def) == "", "the colonial war is declared")
+	var w = g.wars[g.wars.size() - 1]
+	check(w.colonial and w.name.contains("Kolonialkrieg") and g.nations[att].dip == dip0, "it is a colonial war and costs no diplomacy")
+	check(g.peace_cost([theirs], w) < g.peace_cost([theirs]), "colonies are cheaper in a colonial peace")
+	var ws0: float = g.warscore(w)
+	g.provinces[theirs].controller = att
+	var ws_col: float = g.warscore(w)
+	w.colonial = false
+	var ws_plain: float = g.warscore(w)
+	w.colonial = true
+	check(ws_col > ws_plain and ws_plain >= ws0, "occupied colonies weigh more in a colonial war (%.1f vs %.1f)" % [ws_col, ws_plain])
+	var sd: Dictionary = JSON.parse_string(JSON.stringify(g.to_dict()))
+	var gl = Game.new()
+	gl.setup(data, 5, "FRA")
+	gl.from_dict(sd)
+	check(gl.wars.size() > 0 and gl.wars[gl.wars.size() - 1].colonial, "a colonial war survives save and load")
+	if free >= 0:
+		g.provinces[free].colonist = def
+	var ae0: float = g.nations[att].ae
+	g.make_peace(w, true, [theirs])
+	check(g.provinces[theirs].owner == att, "the colony changes hands")
+	check(g.nations[att].ae - ae0 < g.provinces[theirs].dev * float(g.bal.ae_per_dev) * g.ae_mult(att), "less aggressive expansion for colonies")
+	if free >= 0:
+		check(g.provinces[free].colonist == att, "the loser's growing colony next to the winner goes to the winner")
 
 
 func test_colonial_events() -> void:
